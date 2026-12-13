@@ -78,7 +78,7 @@ case "$PLATFORM" in
 
     WIN_DIR="C:\\Temp\\kcli-rel-${TAG}"
     WIN_SCP_DIR="C:/Temp/kcli-rel-${TAG}"
-    ssh "$WIN_HOST" "cmd /c \"if exist ${WIN_DIR} rmdir /s /q ${WIN_DIR} & mkdir ${WIN_DIR}\\c ${WIN_DIR}\\bin\""
+    ssh "$WIN_HOST" "python -c \"import pathlib,shutil; p=pathlib.Path(r'${WIN_DIR}'); shutil.rmtree(p, True); (p/'c').mkdir(parents=True, exist_ok=True); (p/'bin').mkdir(parents=True, exist_ok=True)\""
     scp -q "$STAGE/c/quickstart.c" "$STAGE/c/multi_cmd.c" "$STAGE/c/e2e_all.c" "${WIN_HOST}:${WIN_SCP_DIR}/c/"
     scp -q "$ROOT/tests/cross_platform_e2e.py" "${WIN_HOST}:${WIN_SCP_DIR}/"
 
@@ -100,7 +100,7 @@ PYEOF
     scp -q "$STAGE/build_win.py" "${WIN_HOST}:${WIN_SCP_DIR}/"
     ssh "$WIN_HOST" "python ${WIN_DIR}\\build_win.py ${WIN_DIR}"
     scp -q "${WIN_HOST}:${WIN_SCP_DIR}/bin/quickstart.exe" "${WIN_HOST}:${WIN_SCP_DIR}/bin/multi_cmd.exe" "$STAGE/bin/"
-    ssh "$WIN_HOST" "cmd /c \"rmdir /s /q ${WIN_DIR}\""
+    ssh "$WIN_HOST" "python -c \"import shutil; shutil.rmtree(r'${WIN_DIR}', True)\""
 
     stage_common "$STAGE/$BUNDLE"
     cp "$STAGE/bin/quickstart.exe" "$STAGE/bin/multi_cmd.exe" "$STAGE/$BUNDLE/bin/"
