@@ -44,6 +44,35 @@ fn complete_words<Word>(app: const AppSpec&, words: const Word[:], out: u8[>..]&
     let cur: const u8[:] = if words.len > 0 { words[words.len - 1][..] } else { "" };
     let prefix_count = if words.len > 0 { words.len - 1 } else { 0 };
 
+    // Built-in completion for `completion <shell>` and `help <subcommand...>`.
+    let has_builtin_subcmds = app.commands.len > 1 || app.commands[0].max_args == 0;
+    if has_builtin_subcmds && prefix_count >= 1 {
+        let first: const u8[:] = words[0][..];
+        if first == "completion" {
+            if prefix_count == 1 {
+                suggest_if_prefix(out, "bash", cur);
+                suggest_if_prefix(out, "zsh", cur);
+                suggest_if_prefix(out, "fish", cur);
+            }
+            return;
+        }
+        if first == "help" {
+            var cmd_id: i64 = 0;
+            for i in 1..prefix_count {
+                let next_id = find_child_command(app, cmd_id, words[i][..]);
+                if next_id < 0 { return; }
+                cmd_id = next_id;
+            }
+            for i in 1..app.commands.len {
+                let sub = app.commands[i];
+                if sub.parent == cmd_id && !sub.hidden {
+                    suggest_if_prefix(out, sub.name[..], cur);
+                }
+            }
+            return;
+        }
+    }
+
     var inv = Invocation { .. };
     if !parse_argv_impl(app, words[..prefix_count], inv, true) { return; }
     if inv.action != ACTION_EXECUTE { return; }
@@ -97,7 +126,7 @@ fn complete_words<Word>(app: const AppSpec&, words: const Word[:], out: u8[>..]&
                 suggest_if_prefix(out, sub.name[..], cur);
             }
         }
-        if inv.command == 0 {
+        if inv.command == 0 && has_builtin_subcmds {
             suggest_if_prefix(out, "help", cur);
             suggest_if_prefix(out, "completion", cur);
         }
@@ -106,7 +135,7 @@ fn complete_words<Word>(app: const AppSpec&, words: const Word[:], out: u8[>..]&
 
 fn generate_completion_script(app: const AppSpec&, shell: const u8[:], out: u8[>..]&) -> bool {
     out.clear();
-    if app.commands.len == 0 { return false; }
+    if app.commands.len == 0 || !valid_ident_name(app.commands[0].name[..]) { return false; }
     let prog = app.commands[0].name[..];
     var fn_name: u8[>..] = [];
     fn_name.append("_kcli_");

@@ -8,6 +8,8 @@ fn infer_flag_kind(v: bool) -> i64 { let _ = v; return KIND_SWITCH; }
 fn infer_flag_kind(v: i64) -> i64 { let _ = v; return KIND_INTEGER; }
 fn infer_flag_kind(v: i32) -> i64 { let _ = v; return KIND_INTEGER; }
 fn infer_flag_kind(v: f64) -> i64 { let _ = v; return KIND_FLOAT; }
+fn infer_flag_kind(v: const i64[>..]&) -> i64 { let _ = v; return KIND_INTEGER; }
+fn infer_flag_kind(v: const (u8[..63])[>..]&) -> i64 { let _ = v; return KIND_TEXT; }
 fn infer_flag_kind(v: const u8[>..]&) -> i64 { let _ = v; return KIND_TEXT; }
 fn infer_flag_kind<Buf>(v: const Buf&) -> i64 { let _ = v; return KIND_TEXT; }
 
@@ -27,6 +29,14 @@ fn format_default_val(v: i32, out: u8[>..]&) -> bool {
 fn format_default_val(v: f64, out: u8[>..]&) -> bool {
     format(out, v);
     return true;
+}
+fn format_default_val(v: const i64[>..]&, out: u8[>..]&) -> bool {
+    let _ = v; let _ = out;
+    return false;
+}
+fn format_default_val(v: const (u8[..63])[>..]&, out: u8[>..]&) -> bool {
+    let _ = v; let _ = out;
+    return false;
 }
 fn format_default_val(v: const u8[>..]&, out: u8[>..]&) -> bool {
     out.append(v[..]);
@@ -99,6 +109,35 @@ fn bind_field(dst: f64&, raw: const u8[:], count: i64, is_count: bool,
     return true;
 }
 
+fn bind_field(dst: i64[>..]&, raw: const u8[:], count: i64, is_count: bool,
+              label: const u8[:], sensitive: bool, err: u8[>..]&) -> bool {
+    let _ = count; let _ = is_count; let _ = sensitive;
+    var n: i64 = 0;
+    if !strict_parse_i64(raw, n) {
+        format(err, "expected signed 64-bit integer for ", label);
+        return false;
+    }
+    dst.push(n);
+    return true;
+}
+
+fn bind_field(dst: (u8[..63])[>..]&, raw: const u8[:], count: i64, is_count: bool,
+              label: const u8[:], sensitive: bool, err: u8[>..]&) -> bool {
+    let _ = count; let _ = is_count;
+    if raw.len > 63 {
+        if sensitive {
+            format(err, "value for ", label, " (", REDACTED_MARKER, ") exceeds maximum length 63");
+        } else {
+            format(err, "value for ", label, " exceeds maximum length 63");
+        }
+        return false;
+    }
+    var item: u8[..63] = "";
+    item.append(raw);
+    dst.push(item);
+    return true;
+}
+
 fn bind_field(dst: u8[>..]&, raw: const u8[:], count: i64, is_count: bool,
               label: const u8[:], sensitive: bool, err: u8[>..]&) -> bool {
     let _ = count; let _ = is_count; let _ = label; let _ = sensitive; let _ = err;
@@ -106,6 +145,14 @@ fn bind_field(dst: u8[>..]&, raw: const u8[:], count: i64, is_count: bool,
     dst.append(raw);
     return true;
 }
+
+fn is_list_field(v: const i64[>..]&) -> bool { let _ = v; return true; }
+fn is_list_field(v: const (u8[..63])[>..]&) -> bool { let _ = v; return true; }
+fn is_list_field<Other>(v: const Other&) -> bool { let _ = v; return false; }
+
+fn clear_list_field(v: i64[>..]&) { v.clear(); }
+fn clear_list_field(v: (u8[..63])[>..]&) { v.clear(); }
+fn clear_list_field<Other>(v: Other&) { let _ = v; }
 
 fn bind_field<Buf>(dst: Buf&, raw: const u8[:], count: i64, is_count: bool,
                    label: const u8[:], sensitive: bool, err: u8[>..]&) -> bool {
@@ -133,6 +180,11 @@ fn register_fields_of<T>(app: AppSpec&, cmd_idx: i64, force_global: bool = false
     var args_usage: u8[>..] = [];
 
     const for <N, A> in fields<T> {
+        var skip_field = false;
+        const for <SKN, SKA, SKM> in decorated<Skip, T> {
+            const if SKN == N { skip_field = true; }
+        }
+        if !skip_field {
         var is_pos = false;
         var pos_label: const u8[:] = N;
         var pos_summary: const u8[:] = "";
@@ -238,12 +290,12 @@ fn register_fields_of<T>(app: AppSpec&, cmd_idx: i64, force_global: bool = false
 
             var conflicts_str: const u8[:] = "";
             const for <CFN, CFA, CFM> in decorated<Conflicts, T> {
-                const if CFN == N { conflicts_str = CFM.other_flag; }
+                const if CFN == N { conflicts_str = CFM.other_flags; }
             }
 
             var requires_str: const u8[:] = "";
             const for <RQN, RQA, RQM> in decorated<Requires, T> {
-                const if RQN == N { requires_str = RQM.other_flag; }
+                const if RQN == N { requires_str = RQM.other_flags; }
             }
 
             var kind = infer_flag_kind(sample.A);
@@ -254,7 +306,8 @@ fn register_fields_of<T>(app: AppSpec&, cmd_idx: i64, force_global: bool = false
                 command: cmd_idx,
                 short: short_ch,
                 kind: kind,
-                repeatable: is_rep,
+                repeatable: is_rep || is_list_field(sample.A),
+                is_count: is_cnt,
                 required: is_req,
                 inherit: is_glob,
                 sensitive: is_sens,
@@ -267,19 +320,15 @@ fn register_fields_of<T>(app: AppSpec&, cmd_idx: i64, force_global: bool = false
             fs.env_var = clip_str(env_name, 63);
             fs.config_key = clip_str(cfg_key, 63);
             fs.choices = clip_str(choices_str, 255);
-            fs.conflicts_with = clip_str(conflicts_str, 63);
-            fs.requires_flag = clip_str(requires_str, 63);
+            fs.conflicts_with = clip_str(conflicts_str, 127);
+            fs.requires_flag = clip_str(requires_str, 127);
 
-            if !is_req && has_def {
-                if kind == KIND_SWITCH && is_cnt {
-                    fs.default_value = "false";
-                    fs.has_default = true;
-                } else {
-                    fs.default_value = clip_str(def_buf[..], 255);
-                    fs.has_default = true;
-                }
+            if !is_req && has_def && !is_cnt {
+                fs.default_value = clip_str(def_buf[..], 255);
+                fs.has_default = true;
             }
             let _ = app_add_flag(app, fs);
+        }
         }
     }
 
@@ -377,6 +426,11 @@ fn bind_struct<T>(app: const AppSpec&, inv: Invocation&, out: T&) -> bool {
     var pos_cursor: i64 = 0;
 
     const for <N, A> in fields<T> {
+        var skip_field = false;
+        const for <SKN, SKA, SKM> in decorated<Skip, T> {
+            const if SKN == N { skip_field = true; }
+        }
+        if !skip_field {
         var is_pos = false;
         var pos_label: const u8[:] = N;
         const for <PN, PA, PM> in decorated<Positional, T> {
@@ -386,13 +440,31 @@ fn bind_struct<T>(app: const AppSpec&, inv: Invocation&, out: T&) -> bool {
             }
         }
 
+        var is_var = false;
+        const for <VN, VA, VM> in decorated<Variadic, T> {
+            const if VN == N { is_var = true; }
+        }
+
         var is_sens = false;
         const for <SSN, SSA, SSM> in decorated<Sensitive, T> {
             const if SSN == N { is_sens = true; }
         }
 
         if is_pos {
-            if pos_cursor < inv.positionals.len {
+            if is_var && is_list_field(out.A) {
+                clear_list_field(out.A);
+                while pos_cursor < inv.positionals.len {
+                    let raw = positional_text(inv, pos_cursor);
+                    pos_cursor += 1;
+                    var berr: u8[>..] = [];
+                    if !bind_field(out.A, raw, 1, false, pos_label, is_sens, berr) {
+                        inv.code = "bind_error";
+                        inv.error.clear();
+                        inv.error.append(berr[..]);
+                        return false;
+                    }
+                }
+            } else if pos_cursor < inv.positionals.len {
                 let raw = positional_text(inv, pos_cursor);
                 pos_cursor += 1;
                 var berr: u8[>..] = [];
@@ -420,17 +492,43 @@ fn bind_struct<T>(app: const AppSpec&, inv: Invocation&, out: T&) -> bool {
             if idx >= 0 {
                 let r = inv.resolved[idx];
                 if r.present || (is_cnt && r.count > 0) {
-                    let raw = resolved_text(inv, idx);
-                    var berr: u8[>..] = [];
                     let lbl = str("--", flag_name);
-                    if !bind_field(out.A, raw, r.count, is_cnt, lbl[..], is_sens, berr) {
-                        inv.code = "bind_error";
-                        inv.error.clear();
-                        inv.error.append(berr[..]);
-                        return false;
+                    if is_list_field(out.A) {
+                        clear_list_field(out.A);
+                        if r.source == SRC_CLI {
+                            for occ in inv.values {
+                                if occ.flag == idx {
+                                    var berr: u8[>..] = [];
+                                    if !bind_field(out.A, pool_get(inv.pool[..], occ.span), 1, false, lbl[..], is_sens, berr) {
+                                        inv.code = "bind_error";
+                                        inv.error.clear();
+                                        inv.error.append(berr[..]);
+                                        return false;
+                                    }
+                                }
+                            }
+                        } else {
+                            var berr: u8[>..] = [];
+                            if !bind_field(out.A, resolved_text(inv, idx), 1, false, lbl[..], is_sens, berr) {
+                                inv.code = "bind_error";
+                                inv.error.clear();
+                                inv.error.append(berr[..]);
+                                return false;
+                            }
+                        }
+                    } else {
+                        let raw = resolved_text(inv, idx);
+                        var berr: u8[>..] = [];
+                        if !bind_field(out.A, raw, r.count, is_cnt, lbl[..], is_sens, berr) {
+                            inv.code = "bind_error";
+                            inv.error.clear();
+                            inv.error.append(berr[..]);
+                            return false;
+                        }
                     }
                 }
             }
+        }
         }
     }
 

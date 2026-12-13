@@ -72,12 +72,23 @@ struct StopArgs {
 
 @kcli::Command("note", "Store dynamic note in root struct")
 root struct NoteArgs {
+    @kcli::Skip
+    internal_id: i64 = 777,
+
     @kcli::Flag("body", "Dynamic body")
     body: u8[>..] = [],
 
-    @kcli::Positional("TAGS", "Tags")
+    @kcli::Flag("num", "Repeatable numbers")
+    @kcli::Repeatable
+    nums: i64[>..] = [],
+
+    @kcli::Flag("tag", "Repeatable tags")
+    @kcli::Repeatable
+    tags: (u8[..63])[>..] = [],
+
+    @kcli::Positional("ITEMS", "Variadic items")
     @kcli::Variadic
-    tags: u8[>..] = [],
+    items: (u8[..63])[>..] = [],
 }
 
 fn test_derive_single_command_and_all_types() {
@@ -191,18 +202,36 @@ fn test_derive_multi_command_and_root_struct() {
     };
     assert(rc2 == kcli::EXIT_OK && ctx.out_buf[..] == "stopped\n");
 
-    // 3. Root struct with dynamic u8[>..] and variadic positionals
+    // 3. Root struct with @Skip, dynamic u8[>..], repeatable i64[>..], repeatable (u8[..63])[>..], and variadic list binding
     kcli::ctx_init_memory(ctx, false, 80);
-    let argv3: (const u8[:])[5] = ["note", "--body", "arbitrary-long-dynamic-payload-in-root-struct", "tag1", "tag2"];
+    let argv3: (const u8[:])[13] = [
+        "note", "--body", "arbitrary-long-dynamic-payload-in-root-struct",
+        "--num", "10", "--num", "20", "--tag", "alpha", "--tag", "beta",
+        "item1", "item2",
+    ];
     let rc3 = kcli::run_app(app, ctx, argv3[..], empty_cfg[..]) { spec, c, inv =>
         assert(inv.command == cmd_note);
         var nt = NoteArgs { .. };
         assert(kcli::bind_struct(spec, inv, nt));
+        assert(nt.internal_id == 777); // @Skip preserved untouched!
         assert(nt.body[..] == "arbitrary-long-dynamic-payload-in-root-struct");
-        assert(nt.tags[..] == "tag1");
-        assert(inv.positionals.len == 2 && kcli::positional_text(inv, 1) == "tag2");
+        assert(nt.nums.len == 2 && nt.nums[0] == 10 && nt.nums[1] == 20);
+        assert(nt.tags.len == 2 && nt.tags[0][..] == "alpha" && nt.tags[1][..] == "beta");
+        assert(nt.items.len == 2 && nt.items[0][..] == "item1" && nt.items[1][..] == "item2");
         kcli::ctx_write_out(c, "noted\n");
         kcli::EXIT_OK
     };
     assert(rc3 == kcli::EXIT_OK && ctx.out_buf[..] == "noted\n");
+
+    // 4. @Count reset with --verbose=false (-v -v --verbose=false -v => 1)
+    kcli::ctx_init_memory(ctx, false, 80);
+    let argv4: (const u8[:])[6] = ["-v", "-v", "--verbose=false", "-v", "server", "s"];
+    let rc4 = kcli::run_app(app, ctx, argv4[..], empty_cfg[..]) { spec, c, inv =>
+        var g = GlobalOpts { .. };
+        assert(kcli::bind_struct(spec, inv, g));
+        assert(g.verbose == 1);
+        let _ = c;
+        kcli::EXIT_OK
+    };
+    assert(rc4 == kcli::EXIT_OK);
 }

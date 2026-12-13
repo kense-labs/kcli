@@ -92,8 +92,11 @@ fn take_flag_value<Word>(app: const AppSpec&, inv: Invocation&, idx: i64, attach
         return set_diag(inv, "missing_value", "option needs a value", str("--", f.name[..]));
     }
     let next_tok: const u8[:] = argv[at][..];
+    let neg_num = next_tok.len > 1 && next_tok[0] == '-' &&
+        ((f.kind == KIND_INTEGER && is_ascii_digit(next_tok[1])) ||
+         (f.kind == KIND_FLOAT && (is_ascii_digit(next_tok[1]) || (next_tok[1] == '.' && next_tok.len > 2 && is_ascii_digit(next_tok[2])))));
     let looks_like_flag = next_tok.len > 1 && next_tok[0] == '-' &&
-        !((f.kind == KIND_INTEGER || f.kind == KIND_FLOAT) && is_ascii_digit(next_tok[1])) &&
+        !neg_num &&
         !(f.allow_dash_value && next_tok[1] != '-');
     if looks_like_flag {
         return set_diag(inv, "missing_value", "option needs a value", str("--", f.name[..]));
@@ -169,41 +172,27 @@ fn parse_argv_impl<Word>(app: const AppSpec&, argv: const Word[:], inv: Invocati
     }
 
     var at: i64 = 0;
-    if !partial && argv.len > 0 {
-        let w0: const u8[:] = argv[0][..];
-        if w0 == "completion" || w0 == "__complete" {
-            inv.action = if w0 == "completion" { ACTION_COMPLETION } else { ACTION_COMPLETE };
-            for i in 1..argv.len {
-                inv.positionals.push(pool_push(inv.pool, argv[i][..]));
-            }
-            if inv.action == ACTION_COMPLETION {
-                if inv.positionals.len != 1 {
-                    return set_diag(inv, "missing_argument", "completion expects bash, zsh, or fish");
-                }
-                let sh = pool_get(inv.pool[..], inv.positionals[0]);
-                if sh != "bash" && sh != "zsh" && sh != "fish" {
-                    return set_diag(inv, "unknown_shell", "unsupported shell", sh);
-                }
-            }
-            return true;
+    let has_builtin_subcmds = app.commands.len > 1 || app.commands[0].max_args == 0;
+    if !partial && argv.len > 0 && argv[0][..] == "__complete" {
+        inv.action = ACTION_COMPLETE;
+        for i in 1..argv.len {
+            inv.positionals.push(pool_push(inv.pool, argv[i][..]));
         }
-        if w0 == "help" {
-            inv.action = ACTION_HELP;
-            for i in 1..argv.len {
-                let tok: const u8[:] = argv[i][..];
-                let child_id = find_child_command(app, inv.command, tok);
-                if child_id < 0 {
-                    return set_diag(inv, "unknown_command", "unknown command", tok,
-                                    command_hint(app, inv.command, tok));
-                }
-                inv.command = child_id;
-            }
-            return true;
-        }
+        return true;
     }
 
     while at < argv.len {
         let word: const u8[:] = argv[at][..];
+        // If --help was already seen (e.g. `app --help server start`), allow following subcommand tokens to refine target command.
+        if inv.action == ACTION_HELP {
+            let child_id = find_child_command(app, inv.command, word);
+            if child_id >= 0 {
+                inv.command = child_id;
+                at += 1;
+                continue;
+            }
+            return true;
+        }
         let cmd = app.commands[inv.command];
         let forwarding = cmd.passthrough && inv.positionals.len >= cmd.passthrough_after;
         if inv.literal || forwarding {
@@ -219,7 +208,7 @@ fn parse_argv_impl<Word>(app: const AppSpec&, argv: const Word[:], inv: Invocati
         if word.len >= 2 && word[0] == '-' && word[1] == '-' {
             at += 1;
             if !parse_long_opt(app, inv, word, argv, at, partial) { return false; }
-            if inv.action != ACTION_EXECUTE { return true; }
+            if inv.action == ACTION_VERSION { return true; }
             continue;
         }
         if word.len >= 2 && word[0] == '-' {
@@ -228,8 +217,38 @@ fn parse_argv_impl<Word>(app: const AppSpec&, argv: const Word[:], inv: Invocati
             if !allow_dash {
                 at += 1;
                 if !parse_short_opt(app, inv, word, argv, at, partial) { return false; }
-                if inv.action != ACTION_EXECUTE { return true; }
+                if inv.action == ACTION_VERSION { return true; }
                 continue;
+            }
+        }
+        // Built-in `completion` and `help` subcommands at root (allowed after global flags; never hijacks single-cmd positionals).
+        if !partial && inv.command == 0 && inv.positionals.len == 0 && has_builtin_subcmds {
+            if word == "completion" {
+                inv.action = ACTION_COMPLETION;
+                for i in at + 1..argv.len {
+                    inv.positionals.push(pool_push(inv.pool, argv[i][..]));
+                }
+                if inv.positionals.len != 1 {
+                    return set_diag(inv, "missing_argument", "completion expects bash, zsh, or fish");
+                }
+                let sh = pool_get(inv.pool[..], inv.positionals[0]);
+                if sh != "bash" && sh != "zsh" && sh != "fish" {
+                    return set_diag(inv, "unknown_shell", "unsupported shell", sh);
+                }
+                return true;
+            }
+            if word == "help" {
+                inv.action = ACTION_HELP;
+                for i in at + 1..argv.len {
+                    let tok: const u8[:] = argv[i][..];
+                    let child_id = find_child_command(app, inv.command, tok);
+                    if child_id < 0 {
+                        return set_diag(inv, "unknown_command", "unknown command", tok,
+                                        command_hint(app, inv.command, tok));
+                    }
+                    inv.command = child_id;
+                }
+                return true;
             }
         }
         if inv.positionals.len == 0 {
@@ -253,7 +272,7 @@ fn parse_argv_impl<Word>(app: const AppSpec&, argv: const Word[:], inv: Invocati
         at += 1;
     }
 
-    if partial { return true; }
+    if partial || inv.action != ACTION_EXECUTE { return true; }
 
     let final_cmd = app.commands[inv.command];
     if final_cmd.require_subcommand {

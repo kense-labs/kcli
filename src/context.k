@@ -9,28 +9,29 @@ const EXIT_ERR: i32      = 1;
 const EXIT_USAGE: i32    = 2;
 const EXIT_CANCELED: i32 = 130;
 
-struct KvEntry {
-    key: u8[..127] = "",
-    val: u8[..511] = "",
+struct EnvSpan {
+    key: Span = Span { .. },
+    val: Span = Span { .. },
 }
 
 root struct Context {
-    use_os:         bool            = true,
-    stdout_tty:     bool            = false,
-    stderr_tty:     bool            = false,
-    stdin_tty:      bool            = false,
-    cols:           i64             = 80,
-    color_out:      bool            = false,
-    color_err:      bool            = false,
-    json_mode:      bool            = false,
-    verbosity:      i64             = 0,
-    quiet:          bool            = false,
-    mock_canceled:  bool            = false,
-    mock_env:       KvEntry[>..]    = [],
-    mock_stdin:     u8[>..]         = [],
-    mock_stdin_pos: i64             = 0,
-    out_buf:        u8[>..]         = [],
-    err_buf:        u8[>..]         = [],
+    use_os:         bool          = true,
+    stdout_tty:     bool          = false,
+    stderr_tty:     bool          = false,
+    stdin_tty:      bool          = false,
+    cols:           i64           = 80,
+    color_out:      bool          = false,
+    color_err:      bool          = false,
+    json_mode:      bool          = false,
+    verbosity:      i64           = 0,
+    quiet:          bool          = false,
+    mock_canceled:  bool          = false,
+    mock_env:       EnvSpan[>..]  = [],
+    mock_env_pool:  u8[>..]       = [],
+    mock_stdin:     u8[>..]       = [],
+    mock_stdin_pos: i64           = 0,
+    out_buf:        u8[>..]       = [],
+    err_buf:        u8[>..]       = [],
 }
 
 fn clip_str(s: const u8[:], max_len: i64) -> const u8[:] {
@@ -40,13 +41,13 @@ fn clip_str(s: const u8[:], max_len: i64) -> const u8[:] {
 fn ctx_get_env(ctx: const Context&, name: const u8[:], out: u8[>..]&) -> bool {
     out.clear();
     if !ctx.use_os {
-        // Last mock entry wins so tests can override easily.
+        // Last mock entry wins so tests can override easily without length truncation.
         var idx: i64 = -1;
         for i in ctx.mock_env.len {
-            if ctx.mock_env[i].key[..] == name { idx = i; }
+            if pool_get(ctx.mock_env_pool[..], ctx.mock_env[i].key) == name { idx = i; }
         }
         if idx < 0 { return false; }
-        out.append(ctx.mock_env[idx].val[..]);
+        out.append(pool_get(ctx.mock_env_pool[..], ctx.mock_env[idx].val));
         return true;
     }
     return env(name, out);
@@ -81,6 +82,7 @@ fn ctx_init_stdio(ctx: Context&) {
     ctx.quiet = false;
     ctx.mock_canceled = false;
     ctx.mock_env.clear();
+    ctx.mock_env_pool.clear();
     ctx.mock_stdin.clear();
     ctx.mock_stdin_pos = 0;
     ctx.out_buf.clear();
@@ -102,6 +104,7 @@ fn ctx_init_memory(ctx: Context&, tty: bool = false, cols: i64 = 80) {
     ctx.quiet = false;
     ctx.mock_canceled = false;
     ctx.mock_env.clear();
+    ctx.mock_env_pool.clear();
     ctx.mock_stdin.clear();
     ctx.mock_stdin_pos = 0;
     ctx.out_buf.clear();
@@ -111,10 +114,9 @@ fn ctx_init_memory(ctx: Context&, tty: bool = false, cols: i64 = 80) {
 }
 
 fn ctx_set_env(ctx: Context&, key: const u8[:], val: const u8[:]) {
-    var entry = KvEntry { .. };
-    entry.key = clip_str(key, 127);
-    entry.val = clip_str(val, 511);
-    ctx.mock_env.push(entry);
+    let ks = pool_push(ctx.mock_env_pool, key);
+    let vs = pool_push(ctx.mock_env_pool, val);
+    ctx.mock_env.push(EnvSpan { key: ks, val: vs });
     ctx.color_out = ctx_compute_color(ctx, ctx.stdout_tty);
     ctx.color_err = ctx_compute_color(ctx, ctx.stderr_tty);
 }

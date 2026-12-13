@@ -76,12 +76,13 @@ struct FlagSpec {
     default_value:    u8[..255] = "",
     has_default:      bool      = false,
     repeatable:       bool      = false,
+    is_count:         bool      = false,
     required:         bool      = false,
     inherit:          bool      = false,
     sensitive:        bool      = false,
     allow_dash_value: bool      = false,
-    conflicts_with:   u8[..63]  = "",
-    requires_flag:    u8[..63]  = "",
+    conflicts_with:   u8[..127] = "",
+    requires_flag:    u8[..127] = "",
 }
 
 struct PositionalSpec {
@@ -112,6 +113,7 @@ struct ResolvedFlag {
     source:  i64  = SRC_NONE,
     count:   i64  = 0,
     present: bool = false,
+    active:  bool = false,
     span:    Span = Span { .. },
 }
 
@@ -404,6 +406,44 @@ fn validate_app(app: const AppSpec&, err: u8[>..]&) -> bool {
                     }
                 }
             }
+        }
+    }
+    // Validate conflicts_with and requires_flag references (no typos, no self-reference).
+    for i in app.flags.len {
+        let f = app.flags[i];
+        if f.conflicts_with.len > 0 {
+            for target in split(f.conflicts_with[..], '|') {
+                if target.len == 0 || target == f.name[..] || find_flag_by_name(app, f.command, target) < 0 {
+                    format(err, "invalid conflicts_with target '", target, "' on --", f.name[..]);
+                    return false;
+                }
+            }
+        }
+        if f.requires_flag.len > 0 {
+            for target in split(f.requires_flag[..], '|') {
+                if target.len == 0 || target == f.name[..] || find_flag_by_name(app, f.command, target) < 0 {
+                    format(err, "invalid requires_flag target '", target, "' on --", f.name[..]);
+                    return false;
+                }
+            }
+        }
+    }
+    // Validate positional ordering per command: required before optional, variadic only last.
+    for cmd_i in app.commands.len {
+        var seen_optional = false;
+        var seen_variadic = false;
+        for p in app.positionals {
+            if p.command != cmd_i { continue; }
+            if seen_variadic {
+                format(err, "variadic positional must be last on command ", app.commands[cmd_i].name[..]);
+                return false;
+            }
+            if p.required && seen_optional {
+                format(err, "required positional cannot follow optional positional on command ", app.commands[cmd_i].name[..]);
+                return false;
+            }
+            if !p.required { seen_optional = true; }
+            if p.variadic { seen_variadic = true; }
         }
     }
     return true;

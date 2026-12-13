@@ -179,8 +179,29 @@ fn test_schema_validation_errors() {
     kcli::app_init(a, "ok");
     var f_d1 = kcli::FlagSpec { command: 0, short: 'p', .. }; f_d1.name = "port";
     var f_d2 = kcli::FlagSpec { command: 0, short: 'p', .. }; f_d2.name = "path";
-    let _ = kcli::app_add_flag(a, f_d1);
-    let _ = kcli::app_add_flag(a, f_d2);
+    // Invalid conflicts_with / requires_flag / positional ordering caught by validate_app
+    kcli::app_init(a, "ok");
+    var fc1 = kcli::FlagSpec { command: 0, .. }; fc1.name = "tls"; fc1.conflicts_with = "nonexistent";
+    let _ = kcli::app_add_flag(a, fc1);
+    assert(!kcli::validate_app(a, err));
+
+    kcli::app_init(a, "ok");
+    var fr1 = kcli::FlagSpec { command: 0, .. }; fr1.name = "tls"; fr1.requires_flag = "tls"; // self-require
+    let _ = kcli::app_add_flag(a, fr1);
+    assert(!kcli::validate_app(a, err));
+
+    kcli::app_init(a, "ok");
+    var po1 = kcli::PositionalSpec { command: 0, required: false, .. }; po1.name = "OPT";
+    var po2 = kcli::PositionalSpec { command: 0, required: true, .. };  po2.name = "REQ";
+    let _ = kcli::app_add_positional(a, po1);
+    let _ = kcli::app_add_positional(a, po2);
+    assert(!kcli::validate_app(a, err));
+
+    kcli::app_init(a, "ok");
+    var pv1 = kcli::PositionalSpec { command: 0, required: true, variadic: true, .. }; pv1.name = "VAR";
+    var pv2 = kcli::PositionalSpec { command: 0, required: false, .. };                pv2.name = "AFTER";
+    let _ = kcli::app_add_positional(a, pv1);
+    let _ = kcli::app_add_positional(a, pv2);
     assert(!kcli::validate_app(a, err));
 }
 

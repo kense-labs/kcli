@@ -5,7 +5,6 @@ import std;
 import kcli from "..";
 
 @kcli::Command("serve", "Start server")
-@kcli::Alias("s")
 struct ServeCmd {
     @kcli::Flag("port", "Listen port")
     @kcli::Short('p')

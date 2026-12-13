@@ -234,7 +234,7 @@ fn render_help(app: const AppSpec&, command: i64, cols: i64, color: bool, out: u
         if f.required {
             if desc.len > 0 { desc.push(' '); }
             desc.append("[required]");
-        } else if f.has_default {
+        } else if f.has_default && (f.kind != KIND_SWITCH || f.default_value[..] == "true") {
             if desc.len > 0 { desc.push(' '); }
             if f.sensitive {
                 format(desc, "[default: ", REDACTED_MARKER, "]");

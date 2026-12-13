@@ -129,6 +129,23 @@ fn test_constraints_and_layer_errors() {
     assert(!kcli::resolve_and_check(app, ctx, empty_cfg[..], inv));
     assert(inv.code[..] == "conflicting_options");
 
+    // 4. --tls=false --insecure succeeds (disabled switch does NOT trigger conflict or require!)
+    let a_false: (const u8[:])[4] = ["--token", "t", "--tls=false", "--insecure"];
+    assert(kcli::parse_argv(app, a_false[..], inv));
+    assert(kcli::resolve_and_check(app, ctx, empty_cfg[..], inv));
+    assert(kcli::resolved_present(inv, 2) && !kcli::resolved_active(inv, 2));
+    assert(kcli::resolved_present(inv, 4) && kcli::resolved_active(inv, 4));
+
+    // Empty Config value is symmetric with empty Env (ignored -> falls back to Default)
+    var empty_val_cfg: kcli::ConfigEntry[2] = [
+        kcli::ConfigEntry { key: "server.port", val: "" },
+        kcli::ConfigEntry { key: "token", val: "ok-tok" },
+    ];
+    kcli::ctx_init_memory(ctx, false, 80);
+    assert(kcli::parse_argv(app, empty_argv[..], inv));
+    assert(kcli::resolve_and_check(app, ctx, empty_val_cfg[..], inv));
+    assert(kcli::resolved_source(inv, 0) == kcli::SRC_DEFAULT && kcli::resolved_text(inv, 0) == "8080");
+
     // Invalid Env value
     kcli::ctx_set_env(ctx, "APP_PORT", "not-a-num");
     kcli::ctx_set_env(ctx, "APP_TOKEN", "ok-tok");

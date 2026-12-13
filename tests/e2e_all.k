@@ -86,12 +86,26 @@ struct E2eStop {
 
 @kcli::Command("note", "Dynamic note")
 root struct E2eNote {
+    @kcli::Skip
+    internal_tag: i64 = 42,
+
     @kcli::Flag("body", "Body text")
     body: u8[>..] = [],
 
+    @kcli::Flag("num", "Integer list")
+    @kcli::Repeatable
+    @kcli::Env("E2E_NUM")
+    nums: i64[>..] = [],
+
+    @kcli::Flag("lbl", "String list")
+    @kcli::Repeatable
+    @kcli::Sensitive
+    @kcli::Env("E2E_LBL")
+    lbls: (u8[..63])[>..] = [],
+
     @kcli::Positional("ITEMS", "Variadic items")
     @kcli::Variadic
-    items: u8[>..] = [],
+    items: (u8[..63])[>..] = [],
 }
 
 fn test_all_context_and_ui_branches() {
@@ -316,6 +330,37 @@ fn test_all_schema_parse_merge_branches() {
     let _ = kcli::app_add_flag(bad, bf7b);
     assert(!kcli::validate_app(bad, err));
 
+    // New P1 schema checks: invalid conflicts_with, invalid requires_flag, bad positional ordering
+    kcli::app_init(bad, "ok");
+    var bf8 = kcli::FlagSpec { command: 0, .. }; bf8.name = "tls"; bf8.conflicts_with = "missing";
+    let _ = kcli::app_add_flag(bad, bf8);
+    assert(!kcli::validate_app(bad, err));
+
+    kcli::app_init(bad, "ok");
+    var bf9 = kcli::FlagSpec { command: 0, .. }; bf9.name = "tls"; bf9.requires_flag = "tls";
+    let _ = kcli::app_add_flag(bad, bf9);
+    assert(!kcli::validate_app(bad, err));
+
+    kcli::app_init(bad, "ok");
+    var bp1 = kcli::PositionalSpec { command: 0, required: false, .. }; bp1.name = "OPT";
+    var bp2 = kcli::PositionalSpec { command: 0, required: true, .. };  bp2.name = "REQ";
+    let _ = kcli::app_add_positional(bad, bp1);
+    let _ = kcli::app_add_positional(bad, bp2);
+    assert(!kcli::validate_app(bad, err));
+
+    kcli::app_init(bad, "ok");
+    var bp3 = kcli::PositionalSpec { command: 0, required: true, variadic: true, .. }; bp3.name = "VAR";
+    var bp4 = kcli::PositionalSpec { command: 0, required: false, .. };                bp4.name = "AFTER";
+    let _ = kcli::app_add_positional(bad, bp3);
+    let _ = kcli::app_add_positional(bad, bp4);
+    assert(!kcli::validate_app(bad, err));
+
+    // Completion script injection guard
+    var bad_prog = kcli::AppSpec { .. };
+    kcli::app_init(bad_prog, "bad\";rm");
+    var comp_guard: u8[>..] = [];
+    assert(!kcli::generate_completion_script(bad_prog, "bash", comp_guard));
+
     // Invalid schema handled via run_app returns EXIT_ERR
     var ctx = kcli::Context { .. };
     kcli::ctx_init_memory(ctx, false, 80);
@@ -346,6 +391,7 @@ fn test_all_schema_parse_merge_branches() {
     assert(find(inv.error[..], "...") >= 0);
     assert(kcli::resolved_source(inv, -1) == kcli::SRC_NONE);
     assert(!kcli::resolved_present(inv, -1));
+    assert(!kcli::resolved_active(inv, -1));
     assert(kcli::resolved_count(inv, -1) == 0);
     assert(kcli::resolved_text(inv, -1) == "");
     assert(kcli::resolved_occurrence(inv, 0, 99) == "");
@@ -476,21 +522,142 @@ fn test_all_derive_help_completion_branches() {
     } == kcli::EXIT_OK);
     assert(find(ctx.out_buf[..], "__complete") >= 0);
 
-    // Bind dynamic root struct E2eNote
-    let a_note: (const u8[:])[4] = ["note", "--body", "dynamic-e2e-body", "it1"];
+    // Also exercise run_single<T> inside instrumented E2E binary so no generic is uninstantiated!
+    kcli::ctx_init_memory(ctx, false, 80);
+    let rs_argv: (const u8[:])[4] = ["--rate", "-.5", "--tls=false", "--plain"];
+    let rc_single = kcli::run_single<E2eServe>("single", "1.0.0", "Single E2E",
+        ctx, rs_argv[..], cfg[..]) { c, args, inv =>
+        assert(args.rate < -0.49 && args.rate > -0.51);
+        assert(!args.tls && args.plain);
+        assert(!kcli::resolved_active(inv, -1));
+        let _ = c;
+        kcli::EXIT_OK
+    };
+    assert(rc_single == kcli::EXIT_OK);
+
+    // run_single bind error & cancel paths
+    kcli::ctx_init_memory(ctx, false, 80);
+    let rs_bad: (const u8[:])[2] = ["--host", "012345678901234567890123456789"];
+    assert(kcli::run_single<E2eServe>("single", "1.0.0", "Single E2E",
+        ctx, rs_bad[..], cfg[..]) { c, args, inv =>
+        let _ = c; let _ = args; let _ = inv; kcli::EXIT_OK
+    } == kcli::EXIT_USAGE);
+
+    kcli::ctx_init_memory(ctx, false, 80);
+    ctx.mock_canceled = true;
+    let rs_empty: (const u8[:])[0] = [];
+    assert(kcli::run_single<E2eServe>("single", "1.0.0", "Single E2E",
+        ctx, rs_empty[..], cfg[..]) { c, args, inv =>
+        let _ = c; let _ = args; let _ = inv; kcli::EXIT_OK
+    } == kcli::EXIT_CANCELED);
+
+    // @Count reset via --verbose=false & Env/Config switch active=false
+    kcli::ctx_init_memory(ctx, false, 80);
+    let a_rst: (const u8[:])[6] = ["-v", "-v", "--verbose=false", "-v", "server", "start"];
+    assert(kcli::run_app(app, ctx, a_rst[..], cfg[..]) { spec, c, inv =>
+        var g = E2eGlobal { .. }; assert(kcli::bind_struct(spec, inv, g));
+        assert(g.verbose == 1);
+        let _ = c; kcli::EXIT_OK
+    } == kcli::EXIT_OK);
+
+    // --help before subcommand refines target command; --json before help works!
+    kcli::ctx_init_memory(ctx, false, 80);
+    let h_pre: (const u8[:])[3] = ["--help", "server", "start"];
+    assert(kcli::run_app(app, ctx, h_pre[..], cfg[..]) { s, c, i =>
+        let _ = s; let _ = c; let _ = i; kcli::EXIT_ERR
+    } == kcli::EXIT_OK && find(ctx.out_buf[..], "kapp server start") >= 0);
+
+    kcli::ctx_init_memory(ctx, false, 80);
+    let h_glob: (const u8[:])[4] = ["--json", "help", "server", "start"];
+    assert(kcli::run_app(app, ctx, h_glob[..], cfg[..]) { s, c, i =>
+        let _ = s; let _ = c; let _ = i; kcli::EXIT_ERR
+    } == kcli::EXIT_OK && find(ctx.out_buf[..], "kapp server start") >= 0);
+
+    // Built-in completions for `completion <shell>` and `help <subcommand>`
+    let cw_c1: (const u8[:])[2] = ["completion", "b"];
+    kcli::complete_words(app, cw_c1[..], out);
+    assert(out[..] == "bash\n");
+    let cw_h1: (const u8[:])[2] = ["help", "ser"];
+    kcli::complete_words(app, cw_h1[..], out);
+    assert(out[..] == "server\n");
+    let cw_h2: (const u8[:])[3] = ["help", "server", "st"];
+    kcli::complete_words(app, cw_h2[..], out);
+    assert(find(out[..], "start\n") >= 0 && find(out[..], "stop\n") >= 0);
+    let cw_hbad: (const u8[:])[3] = ["help", "nope", "x"];
+    kcli::complete_words(app, cw_hbad[..], out);
+    assert(out.len == 0);
+
+    // Bind dynamic root struct E2eNote with @Skip, repeatable i64[>..], repeatable (u8[..63])[>..], variadic list, & Env fallback!
+    let a_note: (const u8[:])[12] = [
+        "note", "--body", "dynamic-e2e-body",
+        "--num", "10", "--num", "20", "--lbl", "a", "--lbl", "b", "it1",
+    ];
     kcli::ctx_init_memory(ctx, false, 80);
     assert(kcli::run_app(app, ctx, a_note[..], cfg[..]) { spec, c, inv =>
         var nt = E2eNote { .. };
         assert(kcli::bind_struct(spec, inv, nt));
-        assert(nt.body[..] == "dynamic-e2e-body" && nt.items[..] == "it1");
+        assert(nt.internal_tag == 42 && nt.body[..] == "dynamic-e2e-body");
+        assert(nt.nums.len == 2 && nt.nums[0] == 10 && nt.nums[1] == 20);
+        assert(nt.lbls.len == 2 && nt.lbls[0][..] == "a" && nt.lbls[1][..] == "b");
+        assert(nt.items.len == 1 && nt.items[0][..] == "it1");
         let _ = c;
         kcli::EXIT_OK
     } == kcli::EXIT_OK);
 
-    // Direct invalid-value bind_field checks (f64 bad, i32 overflow, bool bad, i64 bad)
+    // List field populated from Env layer + list error paths (invalid int, >63B sensitive & non-sensitive overflow)
+    kcli::ctx_init_memory(ctx, false, 80);
+    kcli::ctx_set_env(ctx, "E2E_NUM", "99");
+    kcli::ctx_set_env(ctx, "E2E_LBL", "from-env");
+    let a_note_env: (const u8[:])[1] = ["note"];
+    assert(kcli::run_app(app, ctx, a_note_env[..], cfg[..]) { spec, c, inv =>
+        var nt = E2eNote { .. };
+        assert(kcli::bind_struct(spec, inv, nt));
+        assert(nt.nums.len == 1 && nt.nums[0] == 99);
+        assert(nt.lbls.len == 1 && nt.lbls[0][..] == "from-env");
+        let _ = c; kcli::EXIT_OK
+    } == kcli::EXIT_OK);
+
+    let long70 = "0123456789012345678901234567890123456789012345678901234567890123456789";
     var fb_err: u8[>..] = [];
+    var ilist: i64[>..] = [];
+    assert(!kcli::bind_field(ilist, "bad", 1, false, "--num", false, fb_err));
+    var slist: (u8[..63])[>..] = [];
+    assert(!kcli::bind_field(slist, long70, 1, false, "--lbl", true, fb_err) && find(fb_err[..], "<redacted>") >= 0);
+    fb_err.clear();
+    assert(!kcli::bind_field(slist, long70, 1, false, "--tag", false, fb_err) && find(fb_err[..], "maximum length 63") >= 0);
+
+    // Variadic & list bind error inside bind_struct
+    kcli::ctx_init_memory(ctx, false, 80);
+    let a_var_ovf: (const u8[:])[2] = ["note", long70];
+    assert(kcli::run_app(app, ctx, a_var_ovf[..], cfg[..]) { spec, c, inv =>
+        var nt = E2eNote { .. };
+        var rcode: i32 = kcli::EXIT_OK;
+        if !kcli::bind_struct(spec, inv, nt) { rcode = kcli::handle_builtin_or_error(spec, c, inv, false); }
+        rcode
+    } == kcli::EXIT_USAGE);
+
+    kcli::ctx_init_memory(ctx, false, 80);
+    let a_lbl_ovf: (const u8[:])[3] = ["note", "--lbl", long70];
+    assert(kcli::run_app(app, ctx, a_lbl_ovf[..], cfg[..]) { spec, c, inv =>
+        var nt = E2eNote { .. };
+        var rcode: i32 = kcli::EXIT_OK;
+        if !kcli::bind_struct(spec, inv, nt) { rcode = kcli::handle_builtin_or_error(spec, c, inv, false); }
+        rcode
+    } == kcli::EXIT_USAGE);
+
+    kcli::ctx_init_memory(ctx, false, 80);
+    kcli::ctx_set_env(ctx, "E2E_LBL", long70);
+    assert(kcli::run_app(app, ctx, a_note_env[..], cfg[..]) { spec, c, inv =>
+        var nt = E2eNote { .. };
+        var rcode: i32 = kcli::EXIT_OK;
+        if !kcli::bind_struct(spec, inv, nt) { rcode = kcli::handle_builtin_or_error(spec, c, inv, false); }
+        rcode
+    } == kcli::EXIT_USAGE);
+
+    // Direct invalid-value bind_field checks (f64 bad, i32 overflow, bool bad, i64 bad)
     var bv_f = false; assert(!kcli::bind_field(bv_f, "nope", 1, false, "--b", false, fb_err));
-    var iv_f: i64 = 0; assert(!kcli::bind_field(iv_f, "nope", 1, false, "--i", false, fb_err));
+    var iv_f: i64 = 7; kcli::clear_list_field(iv_f); assert(iv_f == 7);
+    assert(!kcli::bind_field(iv_f, "nope", 1, false, "--i", false, fb_err));
     var i32_f: i32 = 0; assert(!kcli::bind_field(i32_f, "9999999999", 1, false, "--i32", false, fb_err));
     assert(!kcli::bind_field(i32_f, "true", 2147483648, true, "--cnt", false, fb_err));
     var fl_f: f64 = 0.0; assert(!kcli::bind_field(fl_f, "nan", 1, false, "--f", false, fb_err));
@@ -521,6 +688,23 @@ fn main() {
         if argv.len >= 3 && argv[2] == "--read-stdin" {
             assert(kcli::ctx_read_line(os_ctx, line, false));
             kcli::ctx_write_out(os_ctx, str("ECHO:", line[..], "\n"));
+        } else if argv.len >= 3 && argv[2] == "--read-secret" {
+            assert(kcli::ctx_read_line(os_ctx, line, true));
+            kcli::ctx_write_out(os_ctx, str("SEC_LEN:", line.len, "\n"));
+        } else if argv.len >= 3 && argv[2] == "--wait-sigint" {
+            kcli::ctx_write_out(os_ctx, "READY_SIG\n");
+            kcli::ctx_flush(os_ctx);
+            var waited: i64 = 0;
+            while !kcli::ctx_cancelled(os_ctx) && waited < 3000 {
+                sleep_ms(10);
+                waited += 10;
+            }
+            if kcli::ctx_cancelled(os_ctx) {
+                kcli::ctx_write_out(os_ctx, "GOT_SIGINT\n");
+                kcli::ctx_flush(os_ctx);
+                exit(kcli::EXIT_CANCELED);
+            }
+            exit(1);
         } else {
             kcli::ctx_write_out(os_ctx, "OS_SMOKE_OK\n");
         }
