@@ -262,9 +262,19 @@ fn register_fields_of<T>(app: AppSpec&, cmd_idx: i64, force_global: bool = false
                 }
             }
 
+            var flag_alias: const u8[:] = "";
+            const for <FAN, FAA, FAM> in decorated<FlagAlias, T> {
+                const if FAN == N { flag_alias = FAM.name; }
+            }
+
             var short_ch: u8 = 0;
             const for <SN, SA, SM> in decorated<Short, T> {
                 const if SN == N { short_ch = SM.ch; }
+            }
+
+            var impl_val: const u8[:] = "";
+            const for <IVN, IVA, IVM> in decorated<ImplicitValue, T> {
+                const if IVN == N { impl_val = IVM.val; }
             }
 
             var val_name: const u8[:] = "";
@@ -344,11 +354,13 @@ fn register_fields_of<T>(app: AppSpec&, cmd_idx: i64, force_global: bool = false
                 ..
             };
             fs.name = clip_str(flag_name, 63);
+            fs.alias = clip_str(flag_alias, 63);
             fs.summary = clip_str(flag_summary, 191);
             fs.value_name = clip_str(val_name, 31);
             fs.env_var = clip_str(env_name, 63);
             fs.config_key = clip_str(cfg_key, 63);
             fs.choices = clip_str(choices_str, 255);
+            fs.implicit_value = clip_str(impl_val, 63);
             fs.conflicts_with = clip_str(conflicts_str, 127);
             fs.requires_flag = clip_str(requires_str, 127);
             fs.deprecated_reason = clip_str(dep_str, 127);

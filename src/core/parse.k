@@ -54,11 +54,8 @@ fn raw_occurrence_count(inv: const Invocation&, flag_idx: i64) -> i64 {
     return n;
 }
 
-fn push_parsed_value(app: const AppSpec&, inv: Invocation&, idx: i64, value: const u8[:]) -> bool {
+fn push_parsed_single(app: const AppSpec&, inv: Invocation&, idx: i64, value: const u8[:]) -> bool {
     let f = app.flags[idx];
-    if !f.repeatable && raw_occurrence_count(inv, idx) > 0 {
-        return set_diag(inv, "duplicate_option", "option can only be used once", str("--", f.name[..]));
-    }
     if !flag_value_valid(f, value) {
         let opt = str("--", f.name[..]);
         if f.kind == KIND_INTEGER {
@@ -79,9 +76,36 @@ fn push_parsed_value(app: const AppSpec&, inv: Invocation&, idx: i64, value: con
     return true;
 }
 
+fn push_parsed_value(app: const AppSpec&, inv: Invocation&, idx: i64, value: const u8[:]) -> bool {
+    let f = app.flags[idx];
+    if !f.repeatable && raw_occurrence_count(inv, idx) > 0 {
+        return set_diag(inv, "duplicate_option", "option can only be used once", str("--", f.name[..]));
+    }
+    return push_parsed_single(app, inv, idx, value);
+}
+
 fn take_flag_value<Word>(app: const AppSpec&, inv: Invocation&, idx: i64, attached: bool,
                          tail: const u8[:], argv: const Word[:], at: i64&, partial: bool) -> bool {
     let f = app.flags[idx];
+    if f.arity == 2 {
+        if attached {
+            return set_diag(inv, "missing_value", "option requires two values", str("--", f.name[..]));
+        }
+        if !f.repeatable && raw_occurrence_count(inv, idx) > 0 {
+            return set_diag(inv, "duplicate_option", "option can only be used once", str("--", f.name[..]));
+        }
+        if at + 1 >= argv.len {
+            if partial { inv.pending = idx; return true; }
+            return set_diag(inv, "missing_value", "option requires two values", str("--", f.name[..]));
+        }
+        let v1: const u8[:] = argv[at][..];
+        let v2: const u8[:] = argv[at + 1][..];
+        if v1 == "--" || v2 == "--" {
+            return set_diag(inv, "missing_value", "option requires two values", str("--", f.name[..]));
+        }
+        at += 2;
+        return push_parsed_single(app, inv, idx, v1) && push_parsed_single(app, inv, idx, v2);
+    }
     if attached { return push_parsed_value(app, inv, idx, tail); }
     if f.kind == KIND_SWITCH { return push_parsed_value(app, inv, idx, "true"); }
     if at == argv.len && partial {
@@ -89,6 +113,9 @@ fn take_flag_value<Word>(app: const AppSpec&, inv: Invocation&, idx: i64, attach
         return true;
     }
     if at >= argv.len {
+        if f.implicit_value.len > 0 {
+            return push_parsed_value(app, inv, idx, f.implicit_value[..]);
+        }
         return set_diag(inv, "missing_value", "option needs a value", str("--", f.name[..]));
     }
     let next_tok: const u8[:] = argv[at][..];
@@ -99,6 +126,9 @@ fn take_flag_value<Word>(app: const AppSpec&, inv: Invocation&, idx: i64, attach
         !neg_num &&
         !(f.allow_dash_value && next_tok[1] != '-');
     if looks_like_flag {
+        if f.implicit_value.len > 0 {
+            return push_parsed_value(app, inv, idx, f.implicit_value[..]);
+        }
         return set_diag(inv, "missing_value", "option needs a value", str("--", f.name[..]));
     }
     at += 1;

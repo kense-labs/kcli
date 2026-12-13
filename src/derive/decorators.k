@@ -10,7 +10,9 @@ decorator Command(path: const u8[:], summary: const u8[:]) on struct;
 // Field-level decorators (flag / positional / control metadata).
 decorator Skip() on field;
 decorator Flag(name: const u8[:], summary: const u8[:]) on field;
+decorator FlagAlias(name: const u8[:]) on field;
 decorator Short(ch: u8) on field;
+decorator ImplicitValue(val: const u8[:]) on field;
 decorator ValueName(label: const u8[:]) on field;
 decorator Env(var_name: const u8[:]) on field;
 decorator ConfigKey(key: const u8[:]) on field;

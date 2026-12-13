@@ -67,16 +67,19 @@ struct CommandSpec {
 
 struct FlagSpec {
     command:          i64       = 0,
-    name:             u8[..63]  = "",
-    short:            u8        = 0,
-    kind:             i64       = KIND_SWITCH,
-    value_name:       u8[..31]  = "",
-    summary:          u8[..191] = "",
-    choices:          u8[..255] = "", // pipe-separated tokens
-    env_var:          u8[..63]  = "",
-    config_key:       u8[..63]  = "",
-    default_value:    u8[..255] = "",
-    has_default:      bool      = false,
+    name:              u8[..63]  = "",
+    alias:             u8[..63]  = "",
+    short:             u8        = 0,
+    kind:              i64       = KIND_SWITCH,
+    value_name:        u8[..31]  = "",
+    summary:           u8[..191] = "",
+    choices:           u8[..255] = "", // pipe-separated tokens
+    env_var:           u8[..63]  = "",
+    config_key:        u8[..63]  = "",
+    default_value:     u8[..255] = "",
+    implicit_value:    u8[..63]  = "",
+    arity:             i64       = 1,
+    has_default:       bool      = false,
     repeatable:       bool      = false,
     is_count:         bool      = false,
     required:         bool      = false,
@@ -145,6 +148,14 @@ fn valid_ident_name(name: const u8[:]) -> bool {
     if name.len == 0 || !is_ascii_letter(name[0]) { return false; }
     for b in name {
         if !is_ascii_letter(b) && !is_ascii_digit(b) && b != '-' && b != '_' { return false; }
+    }
+    return true;
+}
+
+fn valid_command_name(name: const u8[:]) -> bool {
+    if name.len == 0 || !is_ascii_letter(name[0]) { return false; }
+    for b in name {
+        if !is_ascii_letter(b) && !is_ascii_digit(b) && b != '-' && b != '_' && b != ':' { return false; }
     }
     return true;
 }
@@ -303,7 +314,7 @@ fn find_child_command(app: const AppSpec&, parent: i64, word: const u8[:]) -> i6
 fn find_flag_by_name(app: const AppSpec&, command: i64, name: const u8[:]) -> i64 {
     for i in app.flags.len {
         let f = app.flags[i];
-        if flag_visible(app, command, f) && f.name[..] == name { return i; }
+        if flag_visible(app, command, f) && (f.name[..] == name || (f.alias.len > 0 && f.alias[..] == name)) { return i; }
     }
     return -1;
 }
@@ -325,7 +336,7 @@ fn validate_app(app: const AppSpec&, err: u8[>..]&) -> bool {
     }
     for i in app.commands.len {
         let c = app.commands[i];
-        if !valid_ident_name(c.name[..]) {
+        if !valid_command_name(c.name[..]) {
             format(err, "invalid command name at index ", i);
             return false;
         }
@@ -346,7 +357,7 @@ fn validate_app(app: const AppSpec&, err: u8[>..]&) -> bool {
             format(err, "invalid option_scope for command ", c.name[..]);
             return false;
         }
-        if c.alias.len > 0 && (!valid_ident_name(c.alias[..]) || c.alias[..] == c.name[..]) {
+        if c.alias.len > 0 && (!valid_command_name(c.alias[..]) || c.alias[..] == c.name[..]) {
             format(err, "invalid alias for command ", c.name[..]);
             return false;
         }
@@ -378,6 +389,10 @@ fn validate_app(app: const AppSpec&, err: u8[>..]&) -> bool {
             format(err, "invalid or reserved flag name --", f.name[..]);
             return false;
         }
+        if f.alias.len > 0 && (!valid_ident_name(f.alias[..]) || f.alias[..] == "help" || f.alias[..] == "version" || f.alias[..] == f.name[..]) {
+            format(err, "invalid flag alias --", f.alias[..]);
+            return false;
+        }
         if f.short != 0 && (f.short == 'h' || (!is_ascii_letter(f.short) && !is_ascii_digit(f.short))) {
             format(err, "invalid or reserved short flag for --", f.name[..]);
             return false;
@@ -390,6 +405,18 @@ fn validate_app(app: const AppSpec&, err: u8[>..]&) -> bool {
             format(err, "choice flag missing choices: --", f.name[..]);
             return false;
         }
+        if f.arity != 1 && f.arity != 2 {
+            format(err, "invalid arity for --", f.name[..]);
+            return false;
+        }
+        if f.arity == 2 && (f.kind == KIND_SWITCH || f.implicit_value.len > 0) {
+            format(err, "invalid 2-arity configuration for --", f.name[..]);
+            return false;
+        }
+        if f.implicit_value.len > 0 && (f.kind == KIND_SWITCH || !flag_value_valid(f, f.implicit_value[..])) {
+            format(err, "invalid implicit_value for --", f.name[..]);
+            return false;
+        }
         if f.has_default && !flag_value_valid(f, f.default_value[..]) {
             format(err, "invalid default value for --", f.name[..]);
             return false;
@@ -399,7 +426,9 @@ fn validate_app(app: const AppSpec&, err: u8[>..]&) -> bool {
             let prev = app.flags[j];
             for cmd in app.commands.len {
                 if flag_visible(app, cmd, f) && flag_visible(app, cmd, prev) {
-                    if prev.name[..] == f.name[..] {
+                    if prev.name[..] == f.name[..] ||
+                       (f.alias.len > 0 && prev.name[..] == f.alias[..]) ||
+                       (prev.alias.len > 0 && (prev.alias[..] == f.name[..] || (f.alias.len > 0 && prev.alias[..] == f.alias[..]))) {
                         format(err, "duplicate flag --", f.name[..]);
                         return false;
                     }

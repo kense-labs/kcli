@@ -30,7 +30,12 @@ struct E2eServe {
     port: i64 = 8080,
 
     @kcli::Flag("workers", "Worker count")
+    @kcli::FlagAlias("numprocs")
     workers: i32 = 4,
+
+    @kcli::Flag("agent", "Optional agent endpoint")
+    @kcli::ImplicitValue("auto")
+    agent: u8[..31] = "",
 
     @kcli::Flag("rate", "Sample rate")
     rate: f64 = 0.5,
@@ -740,6 +745,76 @@ fn test_all_derive_help_completion_branches() {
     assert(kcli::run_app(app, ctx, a_ok[..], cfg[..]) { s, c, i =>
         let _ = s; let _ = c; let _ = i; kcli::EXIT_OK
     } == kcli::EXIT_CANCELED);
+
+    // Colon subcommands, FlagAlias, ImplicitValue, and 2-arity flags + validation branches
+    var ext = kcli::AppSpec { .. };
+    kcli::app_init(ext, "extctl", "1.0.0", "Extended CLI features");
+    let c_sub = kcli::ensure_command_path(ext, "dev:ps", "Colon command");
+    let f_sock = kcli::app_add_flag(ext, kcli::FlagSpec { command: c_sub, name: "sock", alias: "socket", kind: kcli::KIND_TEXT, .. });
+    let f_ag   = kcli::app_add_flag(ext, kcli::FlagSpec { command: c_sub, name: "ssh-agent", kind: kcli::KIND_TEXT, implicit_value: "auto", .. });
+    let f_ro   = kcli::app_add_flag(ext, kcli::FlagSpec { command: c_sub, name: "ro", kind: kcli::KIND_TEXT, arity: 2, repeatable: true, .. });
+    let f_one  = kcli::app_add_flag(ext, kcli::FlagSpec { command: c_sub, name: "pair", kind: kcli::KIND_TEXT, arity: 2, repeatable: false, .. });
+
+    var einv = kcli::Invocation { .. };
+    let ea1: (const u8[:])[8] = ["dev:ps", "--socket", "/tmp/a.sock", "--ro", "/g1", "/h1", "--ssh-agent", "--"];
+    assert(kcli::parse_argv(ext, ea1[..], einv));
+    kcli::ctx_init_memory(ctx, false, 80);
+    assert(kcli::resolve_and_check(ext, ctx, cfg[..], einv));
+    assert(kcli::resolved_text(einv, f_sock) == "/tmp/a.sock");
+    assert(kcli::resolved_text(einv, f_ag) == "auto");
+    assert(kcli::resolved_occurrence(einv, f_ro, 0) == "/g1" && kcli::resolved_occurrence(einv, f_ro, 1) == "/h1");
+
+    // Implicit value at end of argv and with explicit value
+    let ea2: (const u8[:])[2] = ["dev:ps", "--ssh-agent"];
+    assert(kcli::parse_argv(ext, ea2[..], einv) && kcli::resolve_and_check(ext, ctx, cfg[..], einv));
+    assert(kcli::resolved_text(einv, f_ag) == "auto");
+    let ea3: (const u8[:])[3] = ["dev:ps", "--ssh-agent", "/tmp/ssh.sock"];
+    assert(kcli::parse_argv(ext, ea3[..], einv) && kcli::resolve_and_check(ext, ctx, cfg[..], einv));
+    assert(kcli::resolved_text(einv, f_ag) == "/tmp/ssh.sock");
+
+    // 2-arity error paths: attached, duplicate non-repeatable, missing value, separator, partial completion
+    let ea_att: (const u8[:])[2] = ["dev:ps", "--ro=/a"];
+    assert(!kcli::parse_argv(ext, ea_att[..], einv) && einv.code[..] == "missing_value");
+    let ea_dup: (const u8[:])[7] = ["dev:ps", "--pair", "a", "b", "--pair", "c", "d"];
+    assert(!kcli::parse_argv(ext, ea_dup[..], einv) && einv.code[..] == "duplicate_option");
+    let ea_miss: (const u8[:])[3] = ["dev:ps", "--ro", "/g1"];
+    assert(!kcli::parse_argv(ext, ea_miss[..], einv) && einv.code[..] == "missing_value");
+    let ea_sep: (const u8[:])[4] = ["dev:ps", "--ro", "/g1", "--"];
+    assert(!kcli::parse_argv(ext, ea_sep[..], einv) && einv.code[..] == "missing_value");
+    assert(kcli::parse_argv_impl(ext, ea_miss[..], einv, true) && einv.pending == f_ro);
+
+    // Schema validation error branches for valid_command_name, alias, arity, implicit_value
+    var verr: u8[>..] = [];
+    assert(!kcli::valid_command_name("") && !kcli::valid_command_name("1bad") && !kcli::valid_command_name("a$b"));
+    var va = kcli::AppSpec { .. };
+    kcli::app_init(va, "ok");
+    let _ = kcli::app_add_flag(va, kcli::FlagSpec { command: 0, name: "sock", alias: "sock", kind: kcli::KIND_TEXT, .. });
+    assert(!kcli::validate_app(va, verr));
+    kcli::app_init(va, "ok");
+    let _ = kcli::app_add_flag(va, kcli::FlagSpec { command: 0, name: "bad", kind: kcli::KIND_TEXT, arity: 3, .. });
+    assert(!kcli::validate_app(va, verr));
+    kcli::app_init(va, "ok");
+    let _ = kcli::app_add_flag(va, kcli::FlagSpec { command: 0, name: "bad", kind: kcli::KIND_SWITCH, arity: 2, .. });
+    assert(!kcli::validate_app(va, verr));
+    kcli::app_init(va, "ok");
+    let _ = kcli::app_add_flag(va, kcli::FlagSpec { command: 0, name: "bad", kind: kcli::KIND_SWITCH, implicit_value: "x", .. });
+    assert(!kcli::validate_app(va, verr));
+    kcli::app_init(va, "ok");
+    let _ = kcli::app_add_flag(va, kcli::FlagSpec { command: 0, name: "a", alias: "b", kind: kcli::KIND_TEXT, .. });
+    let _ = kcli::app_add_flag(va, kcli::FlagSpec { command: 0, name: "b", kind: kcli::KIND_TEXT, .. });
+    assert(!kcli::validate_app(va, verr));
+    let _ = f_one;
+
+    // Derive @FlagAlias + @ImplicitValue E2E check
+    kcli::ctx_init_memory(ctx, false, 80);
+    let ea_der: (const u8[:])[5] = ["server", "start", "--numprocs", "8", "--agent"];
+    assert(kcli::run_app(app, ctx, ea_der[..], cfg[..]) { s, c, i =>
+        var srv = E2eServe { .. };
+        assert(kcli::bind_struct(s, i, srv));
+        assert(srv.workers == 8 && srv.agent[..] == "auto");
+        let _ = c;
+        kcli::EXIT_OK
+    } == kcli::EXIT_OK);
 }
 
 fn main() {
