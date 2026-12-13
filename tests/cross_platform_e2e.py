@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Cross-platform native binary E2E verification suite for kcli (Linux / macOS / Windows)."""
+"""Cross-platform native binary E2E verification suite for kcli (Linux / macOS / Windows ConPTY)."""
 import argparse
+import ctypes
 import json
 import os
 import platform
@@ -8,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -30,7 +32,7 @@ def run(cmd, env=None, input_text=None):
     )
 
 
-def run_pty_posix(cmd, env=None, send_input=None):
+def run_pty_posix(cmd, env=None, send_input=None, send_ctrl_c_after=None):
     import pty
     import select
 
@@ -47,26 +49,262 @@ def run_pty_posix(cmd, env=None, send_input=None):
         close_fds=True,
     )
     os.close(slave)
-    if send_input is not None:
-        time.sleep(0.05)
-        os.write(master, send_input.encode("utf-8"))
+    sent_input = False
+    sent_ctrl_c = False
     chunks = []
-    while True:
-        r, _, _ = select.select([master], [], [], 2.0)
-        if not r:
-            if proc.poll() is not None:
+    deadline = time.monotonic() + 8.0
+    while time.monotonic() < deadline:
+        if send_input is not None and not sent_input:
+            time.sleep(0.05)
+            os.write(master, send_input.encode("utf-8"))
+            sent_input = True
+        r, _, _ = select.select([master], [], [], 0.2)
+        if r:
+            try:
+                data = os.read(master, 4096)
+                if not data:
+                    break
+                chunks.append(data)
+                if send_ctrl_c_after and not sent_ctrl_c and send_ctrl_c_after.encode() in b"".join(chunks):
+                    proc.send_signal(signal.SIGINT)
+                    sent_ctrl_c = True
+            except OSError:
                 break
-            continue
-        try:
-            data = os.read(master, 4096)
-            if not data:
-                break
-            chunks.append(data)
-        except OSError:
+        elif proc.poll() is not None:
             break
     os.close(master)
     rc = proc.wait(timeout=5)
     return rc, b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def run_conpty_windows(cmd, env=None, send_input=None, send_ctrl_c_after=None):
+    """Run a native Windows executable inside a real Win32 ConPTY (CreatePseudoConsole)."""
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016
+    EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+    CREATE_UNICODE_ENVIRONMENT = 0x00000400
+    INFINITE = 0xFFFFFFFF
+
+    class COORD(ctypes.Structure):
+        _fields_ = [("X", ctypes.c_short), ("Y", ctypes.c_short)]
+
+    class STARTUPINFOW(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("lpReserved", wintypes.LPWSTR),
+            ("lpDesktop", wintypes.LPWSTR),
+            ("lpTitle", wintypes.LPWSTR),
+            ("dwX", wintypes.DWORD),
+            ("dwY", wintypes.DWORD),
+            ("dwXSize", wintypes.DWORD),
+            ("dwYSize", wintypes.DWORD),
+            ("dwXCountChars", wintypes.DWORD),
+            ("dwYCountChars", wintypes.DWORD),
+            ("dwFillAttribute", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("wShowWindow", wintypes.WORD),
+            ("cbReserved2", wintypes.WORD),
+            ("lpReserved2", ctypes.c_void_p),
+            ("hStdInput", wintypes.HANDLE),
+            ("hStdOutput", wintypes.HANDLE),
+            ("hStdError", wintypes.HANDLE),
+        ]
+
+    class STARTUPINFOEXW(ctypes.Structure):
+        _fields_ = [
+            ("StartupInfo", STARTUPINFOW),
+            ("lpAttributeList", ctypes.c_void_p),
+        ]
+
+    class PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("hProcess", wintypes.HANDLE),
+            ("hThread", wintypes.HANDLE),
+            ("dwProcessId", wintypes.DWORD),
+            ("dwThreadId", wintypes.DWORD),
+        ]
+
+    kernel32.CreatePipe.argtypes = [
+        ctypes.POINTER(wintypes.HANDLE),
+        ctypes.POINTER(wintypes.HANDLE),
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    kernel32.CreatePipe.restype = wintypes.BOOL
+    kernel32.CreatePseudoConsole.argtypes = [
+        COORD,
+        wintypes.HANDLE,
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    kernel32.CreatePseudoConsole.restype = ctypes.c_long
+    kernel32.ClosePseudoConsole.argtypes = [ctypes.c_void_p]
+    kernel32.ClosePseudoConsole.restype = None
+    kernel32.InitializeProcThreadAttributeList.argtypes = [
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    kernel32.InitializeProcThreadAttributeList.restype = wintypes.BOOL
+    kernel32.UpdateProcThreadAttribute.argtypes = [
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.c_size_t,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+    ]
+    kernel32.UpdateProcThreadAttribute.restype = wintypes.BOOL
+    kernel32.DeleteProcThreadAttributeList.argtypes = [ctypes.c_void_p]
+    kernel32.DeleteProcThreadAttributeList.restype = None
+    kernel32.CreateProcessW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.LPCWSTR,
+        ctypes.POINTER(STARTUPINFOEXW),
+        ctypes.POINTER(PROCESS_INFORMATION),
+    ]
+    kernel32.CreateProcessW.restype = wintypes.BOOL
+    kernel32.ReadFile.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+    kernel32.ReadFile.restype = wintypes.BOOL
+    kernel32.WriteFile.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+    kernel32.WriteFile.restype = wintypes.BOOL
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.SetConsoleCtrlHandler.argtypes = [ctypes.c_void_p, wintypes.BOOL]
+    kernel32.SetConsoleCtrlHandler.restype = wintypes.BOOL
+    # Clear any inherited CTRL_C_EVENT ignore state (e.g. from OpenSSH sshd) so ConPTY child receives Ctrl-C like Windows Terminal.
+    kernel32.SetConsoleCtrlHandler(None, False)
+
+    in_r, in_w = wintypes.HANDLE(), wintypes.HANDLE()
+    out_r, out_w = wintypes.HANDLE(), wintypes.HANDLE()
+    assert kernel32.CreatePipe(ctypes.byref(in_r), ctypes.byref(in_w), None, 0)
+    assert kernel32.CreatePipe(ctypes.byref(out_r), ctypes.byref(out_w), None, 0)
+
+    hpc = ctypes.c_void_p()
+    hr = kernel32.CreatePseudoConsole(COORD(100, 30), in_r, out_w, 0, ctypes.byref(hpc))
+    assert hr == 0, f"CreatePseudoConsole failed: HRESULT={hr:#x}"
+    kernel32.CloseHandle(in_r)
+    kernel32.CloseHandle(out_w)
+
+    attr_size = ctypes.c_size_t(0)
+    kernel32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(attr_size))
+    attr_buf = ctypes.create_string_buffer(attr_size.value)
+    assert kernel32.InitializeProcThreadAttributeList(attr_buf, 1, 0, ctypes.byref(attr_size))
+    assert kernel32.UpdateProcThreadAttribute(
+        attr_buf,
+        0,
+        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+        hpc.value,
+        ctypes.sizeof(ctypes.c_void_p),
+        None,
+        None,
+    )
+
+    si = STARTUPINFOEXW()
+    si.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEXW)
+    # Force child to bind stdio to the attached ConPTY instead of inheriting SSH/piped parent handles.
+    si.StartupInfo.dwFlags = 0x00000100  # STARTF_USESTDHANDLES with NULL handles -> ConPTY console handles
+    si.lpAttributeList = ctypes.cast(attr_buf, ctypes.c_void_p)
+    pi = PROCESS_INFORMATION()
+
+    cmdline = subprocess.list2cmdline(cmd)
+    merged = dict(os.environ)
+    if env is not None:
+        merged.update(env)
+    # Remove keys set to None so callers can clear NO_COLOR cleanly
+    env_items = [f"{k}={v}" for k, v in merged.items() if v is not None]
+    env_block = "\0".join(env_items) + "\0\0"
+    env_buf = ctypes.create_unicode_buffer(env_block)
+
+    ok = kernel32.CreateProcessW(
+        None,
+        ctypes.create_unicode_buffer(cmdline),
+        None,
+        None,
+        False,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+        env_buf,
+        None,
+        ctypes.byref(si),
+        ctypes.byref(pi),
+    )
+    assert ok, f"CreateProcessW failed: err={ctypes.get_last_error()}"
+
+    chunks = []
+    ctrl_c_sent = threading.Event()
+
+    def write_bytes(payload: bytes):
+        written = wintypes.DWORD(0)
+        kernel32.WriteFile(in_w, payload, len(payload), ctypes.byref(written), None)
+
+    def reader_thread():
+        buf = ctypes.create_string_buffer(4096)
+        nread = wintypes.DWORD(0)
+        while True:
+            if not kernel32.ReadFile(out_r, buf, 4096, ctypes.byref(nread), None) or nread.value == 0:
+                break
+            chunks.append(buf.raw[: nread.value])
+            if send_ctrl_c_after and not ctrl_c_sent.is_set():
+                if send_ctrl_c_after.encode("utf-8") in b"".join(chunks):
+                    ctrl_c_sent.set()
+                    time.sleep(0.05)
+                    write_bytes(b"\x03")
+
+    t = threading.Thread(target=reader_thread, daemon=True)
+    t.start()
+
+    if send_input is not None:
+        time.sleep(0.15)
+        write_bytes(send_input.encode("utf-8"))
+
+    wait_rc = kernel32.WaitForSingleObject(pi.hProcess, 10000)
+    assert wait_rc == 0, f"ConPTY child timed out (wait_rc={wait_rc})"
+    exit_code = wintypes.DWORD(0)
+    kernel32.GetExitCodeProcess(pi.hProcess, ctypes.byref(exit_code))
+    time.sleep(0.1)  # Allow ConPTY host to flush final screen diff bytes before closing
+
+    kernel32.ClosePseudoConsole(hpc)
+    t.join(timeout=3.0)
+    kernel32.CloseHandle(in_w)
+    kernel32.CloseHandle(out_r)
+    kernel32.DeleteProcThreadAttributeList(attr_buf)
+    kernel32.CloseHandle(pi.hThread)
+    kernel32.CloseHandle(pi.hProcess)
+    return int(exit_code.value), b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def run_tty(cmd, env=None, send_input=None, send_ctrl_c_after=None):
+    if IS_WIN:
+        return run_conpty_windows(cmd, env=env, send_input=send_input, send_ctrl_c_after=send_ctrl_c_after)
+    return run_pty_posix(cmd, env=env, send_input=send_input, send_ctrl_c_after=send_ctrl_c_after)
 
 
 def main():
@@ -127,6 +365,12 @@ def main():
 
     r = run([qs, "completion"])
     assert r.returncode == 0 and r.stdout.strip() == "Hello, completion.", r
+    passed += 1
+
+    # Windows-style backslash path with spaces preserved verbatim
+    win_path = r"C:\Program Files\My App\config.kcl"
+    r = run([qs, win_path])
+    assert r.returncode == 0 and r.stdout.strip() == f"Hello, {win_path}.", r
     passed += 1
 
     # 3. multi_cmd native binary: Config -> Env -> CLI precedence
@@ -222,7 +466,7 @@ def main():
     assert r.returncode == 0 and r.stdout.strip() == "server", r
     passed += 1
 
-    # CLICOLOR_FORCE=1 and NO_COLOR=1 parity across ALL platforms (including Windows!)
+    # CLICOLOR_FORCE=1 and NO_COLOR=1 parity across ALL platforms
     r = run([mc, "--help"], env={"CLICOLOR_FORCE": "1", "NO_COLOR": ""})
     assert r.returncode == 0 and "\x1b[" in r.stdout, r
     passed += 1
@@ -231,35 +475,34 @@ def main():
     assert r.returncode == 0 and "\x1b[" not in r.stdout, r
     passed += 1
 
-    # POSIX-specific real PTY (ANSI, NO_COLOR, read_line_noecho) + real SIGINT -> 130
-    if not IS_WIN:
-        pty_env = {k: v for k, v in clean_env.items() if k != "NO_COLOR"}
-        pty_env["TERM"] = "xterm-256color"
-        rc_p, out_p = run_pty_posix([mc, "--help"], env=pty_env)
-        assert rc_p == 0 and "\x1b[" in out_p, (rc_p, out_p)
-        passed += 1
+    # 4. Real interactive TTY / Windows ConPTY tests on ALL 3 OSes!
+    #    (a) TTY ANSI color auto-enabled (os::is_tty + os::enable_vt)
+    #    (b) NO_COLOR=1 suppresses ANSI color even inside real TTY / ConPTY
+    #    (c) Real no-echo secret input (os::read_line_noecho) — secret NOT echoed!
+    #    (d) Real Ctrl-C (\x03) / SIGINT -> exit 130 (os::install_cancel_handlers / SetConsoleCtrlHandler)
+    tty_env = {"NO_COLOR": None, "TERM": "xterm-256color"} if IS_WIN else {
+        **{k: v for k, v in clean_env.items() if k != "NO_COLOR"},
+        "TERM": "xterm-256color",
+    }
+    rc_p, out_p = run_tty([mc, "--help"], env=tty_env)
+    assert rc_p == 0 and "\x1b[" in out_p and "Usage:" in out_p, (rc_p, out_p)
+    passed += 1
 
-        rc_nc, out_nc = run_pty_posix([mc, "--help"], env=dict(pty_env, NO_COLOR="1"))
-        assert rc_nc == 0 and "\x1b[" not in out_nc, (rc_nc, out_nc)
-        passed += 1
+    rc_nc, out_nc = run_tty([mc, "--help"], env={**tty_env, "NO_COLOR": "1"})
+    # ConPTY emits terminal cursor/title VT sequences on startup, so verify kcli's SGR color codes (36m/32m) are absent!
+    assert rc_nc == 0 and "\x1b[36m" not in out_nc and "\x1b[32m" not in out_nc and "\x1b[1;36m" not in out_nc and "Usage:" in out_nc, (rc_nc, out_nc)
+    passed += 1
 
-        rc_s, out_s = run_pty_posix([e2e, "--os-smoke", "--read-secret"], env=pty_env, send_input="linux-secret\n")
-        assert rc_s == 0 and "SEC_LEN:12" in out_s, (rc_s, out_s)
-        passed += 1
+    secret_in = "xplat-noecho-pw"
+    rc_s, out_s = run_tty([e2e, "--os-smoke", "--read-secret"], env=tty_env, send_input=secret_in + "\r\n")
+    assert rc_s == 0 and f"SEC_LEN:{len(secret_in)}" in out_s and secret_in not in out_s, (rc_s, out_s)
+    passed += 1
 
-        p_sig = subprocess.Popen(
-            [e2e, "--os-smoke", "--wait-sigint"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        assert "READY_SIG" in p_sig.stdout.readline()
-        p_sig.send_signal(signal.SIGINT)
-        out_sig, err_sig = p_sig.communicate(timeout=5)
-        assert p_sig.returncode == 130 and "GOT_SIGINT" in out_sig, (p_sig.returncode, out_sig, err_sig)
-        passed += 1
+    rc_c, out_c = run_tty([e2e, "--os-smoke", "--wait-sigint"], env=tty_env, send_ctrl_c_after="READY_SIG")
+    assert rc_c == 130 and "GOT_SIGINT" in out_c, (rc_c, out_c)
+    passed += 1
 
-    print(f"PASS: All {passed} native E2E checks succeeded on {platform.system()} {platform.machine()}!")
+    print(f"PASS: All {passed} native E2E + interactive {'ConPTY' if IS_WIN else 'PTY'} checks succeeded on {platform.system()} {platform.machine()}!")
 
 
 if __name__ == "__main__":

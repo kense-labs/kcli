@@ -2,17 +2,20 @@
 """End-to-end verification & real LLVM line/function coverage report for kcli."""
 import json
 import os
-import pty
-import select
+import platform
+import shutil
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 BUILD.mkdir(exist_ok=True)
+IS_WIN = platform.system() == "Windows"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cross_platform_e2e import run_tty as run_pty  # noqa: E402
 
 
 def run(cmd, env=None, input_text=None, cwd=ROOT):
@@ -30,51 +33,15 @@ def run(cmd, env=None, input_text=None, cwd=ROOT):
     )
 
 
-def run_pty(cmd, env=None, send_input=None):
-    merged_env = dict(os.environ)
-    if env:
-        merged_env.update(env)
-    master, slave = pty.openpty()
-    proc = subprocess.Popen(
-        cmd,
-        cwd=ROOT,
-        env=merged_env,
-        stdin=slave,
-        stdout=slave,
-        stderr=slave,
-        close_fds=True,
-    )
-    os.close(slave)
-    if send_input is not None:
-        time.sleep(0.05)
-        os.write(master, send_input.encode("utf-8"))
-    chunks = []
-    while True:
-        r, _, _ = select.select([master], [], [], 2.0)
-        if not r:
-            if proc.poll() is not None:
-                break
-            continue
-        try:
-            data = os.read(master, 4096)
-            if not data:
-                break
-            chunks.append(data)
-        except OSError:
-            break
-    os.close(master)
-    rc = proc.wait(timeout=5)
-    return rc, b"".join(chunks).decode("utf-8", errors="replace")
-
-
 def check_e2e_binaries():
     print("[1/3] Building example binaries...")
+    ext = ".exe" if IS_WIN else ""
     for name in ("quickstart", "multi_cmd"):
-        r = run(["k", "build", "-O1", "-o", f"build/{name}", f"examples/{name}.k"])
+        r = run(["k", "build", "-O1", "-o", f"build/{name}{ext}", f"examples/{name}.k"])
         assert r.returncode == 0, f"build {name} failed: {r.stderr}"
 
-    qs = str(BUILD / "quickstart")
-    mc = str(BUILD / "multi_cmd")
+    qs = str(BUILD / f"quickstart{ext}")
+    mc = str(BUILD / f"multi_cmd{ext}")
 
     print("[2/3] Running real-binary E2E matrix (31 scenarios)...")
     scenarios = 0
@@ -201,8 +168,9 @@ def check_e2e_binaries():
     # Completions (bash syntax-checked with `bash -n`, zsh, fish)
     r = run([mc, "completion", "bash"])
     assert r.returncode == 0 and "__complete" in r.stdout, r
-    bchk = run(["bash", "-n"], input_text=r.stdout)
-    assert bchk.returncode == 0, f"bash -n failed: {bchk.stderr}"
+    if shutil.which("bash") and not IS_WIN:
+        bchk = run(["bash", "-n"], input_text=r.stdout)
+        assert bchk.returncode == 0, f"bash -n failed: {bchk.stderr}"
     scenarios += 1
 
     for sh in ("zsh", "fish"):
@@ -223,13 +191,22 @@ def check_e2e_binaries():
     scenarios += 1
 
     rc_nc, out_nc = run_pty([mc, "--help"], env=dict(pty_env, NO_COLOR="1"))
-    assert rc_nc == 0 and "\x1b[" not in out_nc and "Usage:" in out_nc, (rc_nc, out_nc)
+    assert rc_nc == 0 and "\x1b[36m" not in out_nc and "\x1b[32m" not in out_nc and "\x1b[1;36m" not in out_nc and "Usage:" in out_nc, (rc_nc, out_nc)
     scenarios += 1
 
     print(f"  -> All {scenarios} real-binary E2E scenarios PASSED.")
 
 
 def check_llvm_coverage():
+    if IS_WIN:
+        print("[3/3] Running native Windows ConPTY E2E binary checks...")
+        e2e_bin = str(BUILD / "e2e_all.exe")
+        r = run(["k", "build", "-O1", "-o", e2e_bin, "tests/e2e_all.k"])
+        assert r.returncode == 0, r.stderr
+        r_cp = run([sys.executable, "tests/cross_platform_e2e.py", "--bin-dir", str(BUILD)])
+        assert r_cp.returncode == 0, (r_cp.stdout, r_cp.stderr)
+        print(r_cp.stdout, end="")
+        return
     print("[3/3] Measuring real LLVM source coverage on kcli/src/*.k ...")
     c_out = BUILD / "e2e_all_cov.c"
     bin_out = BUILD / "e2e_all_cov"

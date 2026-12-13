@@ -17,8 +17,8 @@
 | Target | Suite | Result |
 | --- | --- | --- |
 | macOS arm64 | `k test` + `tests/e2e_verify.py` (31 E2E + PTY secret + `SIGINT -> 130`) | **17/17 unit, 31/31 E2E, 1,641/1,641 (100.00%) LLVM line coverage** |
-| Linux aarch64 (OrbStack Ubuntu / GCC 15.2) | Native ELF + `tests/cross_platform_e2e.py` (incl. PTY + `SIGINT -> 130` + `bash -n`) | **38/38 PASS** |
-| Windows AMD64 (4090 / Clang + MSVC SDK) | Native PE `.exe` + `tests/cross_platform_e2e.py` | **34/34 PASS** |
+| Linux aarch64 (OrbStack Ubuntu / GCC 15.2) | Native ELF + `tests/cross_platform_e2e.py` (incl. PTY secret + `SIGINT -> 130` + `bash -n`) | **39/39 PASS** |
+| Windows AMD64 (4090 / Clang + MSVC SDK) | Native PE `.exe` + `tests/cross_platform_e2e.py` (incl. Win32 ConPTY `enable_vt` color, `NO_COLOR`, `read_line_noecho`, Ctrl-C -> `130`) | **39/39 PASS** |
 | TLA+ TLC (`specs/tla/MergePrecedence.tla`) | 5 invariants, 2 sizes (up to 51M states / 16.8M distinct), 5/5 mutants | **VERDICT: PASS**, `escape hatches: 0` |
 | CBMC 6.11.0 (`bmc/*.c`) | `strict_parse_i64` (6/6), `close_spelling` (7/7), `utf8_display_width` (8/8), 3/3 mutants | **VERIFIED**, `0 new escape hatches` |
 
