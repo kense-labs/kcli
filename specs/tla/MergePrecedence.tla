@@ -1,5 +1,5 @@
 ---- MODULE MergePrecedence ----
-\* sync: b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
+\* sync: bd6a85462c575fe2905ef497a88a1324f0c83717
 \* Formal model of kcli's 4-layer configuration merge (CLI > Env > Config > Default),
 \* switch active-vs-present semantics (e.g. --tls=false --insecure),
 \* constraint enforcement (Required, Conflicts, Requires), and multi-channel sensitive redaction.
@@ -25,15 +25,15 @@ SRC_CLI     == 4
 DiagChannels == {"source_report", "bind_err", "help_default"}
 
 VARIABLES
-    def_val,        \* anchor def_val: src/core/merge.k:79@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
-    cfg_val,        \* anchor cfg_val: src/core/merge.k:76-77@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
-    env_val,        \* anchor env_val: src/core/merge.k:71-72@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
-    cli_val,        \* anchor cli_val: src/core/merge.k:50-68@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
-    resolved_src,   \* anchor resolved_src: src/core/merge.k:80-122@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
-    resolved_val,   \* anchor resolved_val: src/core/merge.k:86-120@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
-    present,        \* anchor present: src/core/merge.k:85-118@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
-    active,         \* anchor active: src/core/merge.k:87-119@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
-    emitted_plain,  \* anchor emitted_plain: src/core/merge.k:205-217@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
+    def_val,        \* anchor def_val: src/core/merge.k:79@bd6a85462c575fe2905ef497a88a1324f0c83717
+    cfg_val,        \* anchor cfg_val: src/core/merge.k:76-77@bd6a85462c575fe2905ef497a88a1324f0c83717
+    env_val,        \* anchor env_val: src/core/merge.k:71-72@bd6a85462c575fe2905ef497a88a1324f0c83717
+    cli_val,        \* anchor cli_val: src/core/merge.k:50-68@bd6a85462c575fe2905ef497a88a1324f0c83717
+    resolved_src,   \* anchor resolved_src: src/core/merge.k:80-122@bd6a85462c575fe2905ef497a88a1324f0c83717
+    resolved_val,   \* anchor resolved_val: src/core/merge.k:86-120@bd6a85462c575fe2905ef497a88a1324f0c83717
+    present,        \* anchor present: src/core/merge.k:85-118@bd6a85462c575fe2905ef497a88a1324f0c83717
+    active,         \* anchor active: src/core/merge.k:87-119@bd6a85462c575fe2905ef497a88a1324f0c83717
+    emitted_plain,  \* anchor emitted_plain: src/core/merge.k:205-217@bd6a85462c575fe2905ef497a88a1324f0c83717
     phase           \* anchor phase: model-only — models collect -> resolve -> check -> emit -> done lifecycle
 
 vars == <<def_val, cfg_val, env_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain, phase>>
@@ -65,7 +65,7 @@ Init ==
     /\ emitted_plain = {}
     /\ phase         = "collect"
 
-\* anchor SupplyDefault: src/core/merge.k:79@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
+\* anchor SupplyDefault: src/core/merge.k:79@bd6a85462c575fe2905ef497a88a1324f0c83717
 SupplyDefault(f) ==
     /\ phase = "collect"
     /\ def_val[f] = "none"
@@ -73,7 +73,7 @@ SupplyDefault(f) ==
         def_val' = [def_val EXCEPT ![f] = v]
     /\ UNCHANGED <<cfg_val, env_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain, phase>>
 
-\* anchor SupplyConfig: src/core/merge.k:75-77@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
+\* anchor SupplyConfig: src/core/merge.k:75-77@bd6a85462c575fe2905ef497a88a1324f0c83717
 SupplyConfig(f) ==
     /\ phase = "collect"
     /\ cfg_val[f] = "none"
@@ -81,7 +81,7 @@ SupplyConfig(f) ==
         cfg_val' = [cfg_val EXCEPT ![f] = v]
     /\ UNCHANGED <<def_val, env_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain, phase>>
 
-\* anchor SupplyEnv: src/core/merge.k:71-72@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
+\* anchor SupplyEnv: src/core/merge.k:71-72@bd6a85462c575fe2905ef497a88a1324f0c83717
 SupplyEnv(f) ==
     /\ phase = "collect"
     /\ env_val[f] = "none"
@@ -89,7 +89,7 @@ SupplyEnv(f) ==
         env_val' = [env_val EXCEPT ![f] = v]
     /\ UNCHANGED <<def_val, cfg_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain, phase>>
 
-\* anchor SupplyCli: src/core/merge.k:50-68@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
+\* anchor SupplyCli: src/core/merge.k:50-68@bd6a85462c575fe2905ef497a88a1324f0c83717
 SupplyCli(f) ==
     /\ phase = "collect"
     /\ cli_val[f] = "none"
@@ -97,8 +97,8 @@ SupplyCli(f) ==
         cli_val' = [cli_val EXCEPT ![f] = v]
     /\ UNCHANGED <<def_val, cfg_val, env_val, resolved_src, resolved_val, present, active, emitted_plain, phase>>
 
-\* anchor ResolveLayers: src/core/merge.k:13-19@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
-\* anchor ResolveLayers: src/core/merge.k:80-122@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
+\* anchor ResolveLayers: src/core/merge.k:13-19@bd6a85462c575fe2905ef497a88a1324f0c83717
+\* anchor ResolveLayers: src/core/merge.k:80-122@bd6a85462c575fe2905ef497a88a1324f0c83717
 ResolveLayers ==
     /\ phase = "collect"
     /\ LET rsrc == [f \in Flags |->
@@ -127,7 +127,7 @@ MissingRequired == \E f \in ReqFlags : ~present[f]
 HasConflict     == \A f \in ConflictPair : active[f]
 MissingDep      == active[DepFrom] /\ ~active[DepTo]
 
-\* anchor CheckAndExecute: src/core/merge.k:126-158@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
+\* anchor CheckAndExecute: src/core/merge.k:126-158@bd6a85462c575fe2905ef497a88a1324f0c83717
 CheckAndExecute ==
     /\ phase = "resolved"
     /\ ~MissingRequired
@@ -136,16 +136,16 @@ CheckAndExecute ==
     /\ phase' = "executed"
     /\ UNCHANGED <<def_val, cfg_val, env_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain>>
 
-\* anchor CheckAndReject: src/core/merge.k:131-155@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
+\* anchor CheckAndReject: src/core/merge.k:131-155@bd6a85462c575fe2905ef497a88a1324f0c83717
 CheckAndReject ==
     /\ phase = "resolved"
     /\ (MissingRequired \/ HasConflict \/ MissingDep)
     /\ phase' = "rejected"
     /\ UNCHANGED <<def_val, cfg_val, env_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain>>
 
-\* anchor EmitReport: src/core/merge.k:205-217@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
-\* anchor EmitReport: src/core/help.k:225-234@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
-\* anchor EmitReport: src/derive/bind.k:184-189@b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa
+\* anchor EmitReport: src/core/merge.k:205-217@bd6a85462c575fe2905ef497a88a1324f0c83717
+\* anchor EmitReport: src/core/help.k:225-234@bd6a85462c575fe2905ef497a88a1324f0c83717
+\* anchor EmitReport: src/derive/bind.k:184-189@bd6a85462c575fe2905ef497a88a1324f0c83717
 EmitReport(f, ch) ==
     /\ phase \in {"executed", "rejected"}
     /\ ch \in DiagChannels
