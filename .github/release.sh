@@ -59,7 +59,7 @@ case "$PLATFORM" in
       done
       python3 '$ROOT/tests/cross_platform_e2e.py' --bin-dir \"\$B\"
       cp \"\$B/quickstart\" \"\$B/multi_cmd\" \"\$S/bin/\"
-    "
+    " < /dev/null
 
     stage_common "$STAGE/$BUNDLE"
     cp "$STAGE/bin/quickstart" "$STAGE/bin/multi_cmd" "$STAGE/$BUNDLE/bin/"
@@ -78,7 +78,7 @@ case "$PLATFORM" in
 
     WIN_DIR="C:\\Temp\\kcli-rel-${TAG}"
     WIN_SCP_DIR="C:/Temp/kcli-rel-${TAG}"
-    ssh "$WIN_HOST" "python -c \"import pathlib,shutil; p=pathlib.Path(r'${WIN_DIR}'); shutil.rmtree(p, True); (p/'c').mkdir(parents=True, exist_ok=True); (p/'bin').mkdir(parents=True, exist_ok=True)\""
+    ssh -n "$WIN_HOST" "python -c \"import pathlib,shutil; p=pathlib.Path(r'${WIN_DIR}'); shutil.rmtree(p, True); (p/'c').mkdir(parents=True, exist_ok=True); (p/'bin').mkdir(parents=True, exist_ok=True)\""
     scp -q "$STAGE/c/quickstart.c" "$STAGE/c/multi_cmd.c" "$STAGE/c/e2e_all.c" "${WIN_HOST}:${WIN_SCP_DIR}/c/"
     scp -q "$ROOT/tests/cross_platform_e2e.py" "${WIN_HOST}:${WIN_SCP_DIR}/"
 
@@ -98,9 +98,9 @@ for name in ("quickstart", "multi_cmd", "e2e_all"):
 subprocess.run([sys.executable, str(root / "cross_platform_e2e.py"), "--bin-dir", str(bdir)], check=True)
 PYEOF
     scp -q "$STAGE/build_win.py" "${WIN_HOST}:${WIN_SCP_DIR}/"
-    ssh "$WIN_HOST" "python ${WIN_DIR}\\build_win.py ${WIN_DIR}"
+    ssh -n "$WIN_HOST" "python ${WIN_DIR}\\build_win.py ${WIN_DIR}"
     scp -q "${WIN_HOST}:${WIN_SCP_DIR}/bin/quickstart.exe" "${WIN_HOST}:${WIN_SCP_DIR}/bin/multi_cmd.exe" "$STAGE/bin/"
-    ssh "$WIN_HOST" "python -c \"import shutil; shutil.rmtree(r'${WIN_DIR}', True)\""
+    ssh -n "$WIN_HOST" "python -c \"import shutil; shutil.rmtree(r'${WIN_DIR}', True)\""
 
     stage_common "$STAGE/$BUNDLE"
     cp "$STAGE/bin/quickstart.exe" "$STAGE/bin/multi_cmd.exe" "$STAGE/$BUNDLE/bin/"
