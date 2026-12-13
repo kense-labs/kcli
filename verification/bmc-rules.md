@@ -1,9 +1,9 @@
 # Frozen BMC Rules for kcli
 
-Base commit: `4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0`
+Base commit: `b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa`
 Approval status: not approved by a human (headless verification freeze)
 
-## Target 1: `kcli::strict_parse_i64` (`src/core/schema.k:155-186`)
+## Target 1: `kcli::strict_parse_i64` (`src/core/schema.k:158-189`)
 - **Rule R1 (strict decimal 64-bit parsing & no trap)**:
   - For every symbolic byte slice `s` of length `0..21` (21 bytes covers `INT64_MIN` `-9223372036854775808` at 20 bytes plus one extra overflow digit):
     1. No K slice bounds trap (`k_idxfail`), no arithmetic overflow trap (`k_add_i64`/`k_neg_i64`/`k_div_u64`), and no unreachable trap (`K_UNREACHABLE`).
@@ -12,7 +12,7 @@ Approval status: not approved by a human (headless verification freeze)
     - Built-in K runtime trap checks (`K_IDX`, checked arithmetic, `K_UNREACHABLE`)
     - `__CPROVER_assert((actual_ok != 0) == expect_ok && (!expect_ok || actual_val == expect_val), "R1: exact strict_parse_i64 oracle")`
 
-## Target 2: `kcli::close_spelling` (`src/core/schema.k:234-274`)
+## Target 2: `kcli::close_spelling` (`src/core/schema.k:237-277`)
 - **Rule R2 (exact Damerau-Levenshtein distance == 1 & no trap)**:
   - For every pair of symbolic byte slices `(a, b)` of lengths `0..6` (6 bytes covers every structural branch: `len < 2`, `|len(a)-len(b)| > 1`, equal strings, prefix + insert, prefix + delete, prefix + single substitution, prefix + adjacent transposition, and trailing mismatch after edit):
     1. No K slice bounds trap (`k_idxfail`), no arithmetic trap (`k_add_i64`/`k_sub_i64`), and no unreachable trap (`K_UNREACHABLE`).

@@ -1,4 +1,4 @@
-# Formal Verification Report (`kcli` at `4f49175`)
+# Formal Verification Report (`kcli` `v1.0.0` at `b8b088b`)
 
 **All 5 TLA+ design invariants passed exhaustively at two model sizes (up to 51,052,249 generated / 16,796,160 distinct states, `VERDICT: PASS`), and all 3 CBMC 6.11.0 bounded model checks passed on unmodified K-compiled C (`VERIFIED`, 6/6, 7/7, and 8/8 covers reached).** All 8 deliberately planted mutants (5 TLA+ + 3 CBMC) were caught by their intended invariants/rules. Escape-hatch scans reported 0 hatches.
 
@@ -10,7 +10,7 @@ python3 tests/e2e_verify.py
 python3 verification/verify.py
 ```
 
-Production files under `src/` and `kcli.k` are pinned to commit `4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0` and verified read-only (`git diff --exit-code`).
+Production files under `src/` and `kcli.k` are pinned to commit `b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa` and verified read-only (`git diff --exit-code`).
 
 ## 1. TLA+ Design Model Checking ([MergePrecedence.tla](../specs/tla/MergePrecedence.tla))
 
@@ -27,11 +27,11 @@ Models `kcli`'s 4-layer configuration precedence (`CLI > Env > Config > Default`
 | `ActiveSemantics` (switch `active` iff `present /\ val="true"`) | sync | `src/core/merge.k:87-119` | `MergePrecedence.tla:117` `'rval[f] = "true"' -> 'TRUE'` (`VIOLATION`) |
 | `ConflictSoundness` (no execute when conflicting flags are both `active`) | sync | `src/core/merge.k:135-144` | `MergePrecedence.tla:134` `'~HasConflict' -> 'TRUE'` (`VIOLATION`) |
 | `RequireSoundness` (no execute missing required or active dependency) | sync | `src/core/merge.k:131-155` | `MergePrecedence.tla:135` `'~MissingDep' -> 'TRUE'` (`VIOLATION`) |
-| `NoSensitiveLeak` (sensitive values never emitted plaintext on any channel) | sync | `src/core/merge.k:205-217`, `src/core/help.k:225-234`, `src/derive/bind.k:160-165` | `MergePrecedence.tla:152` `'f \notin SensFlags' -> 'TRUE'` (`VIOLATION`) |
+| `NoSensitiveLeak` (sensitive values never emitted plaintext on any channel) | sync | `src/core/merge.k:205-217`, `src/core/help.k:225-234`, `src/derive/bind.k:184-189` | `MergePrecedence.tla:152` `'f \notin SensFlags' -> 'TRUE'` (`VIOLATION`) |
 
 ## 2. CBMC 6.11.0 Bounded Model Checking ([bmc-rules.md](bmc-rules.md))
 
-Frozen rules SHA-256: `31ea64a39b0756251d5ec1ac55f2d75e139d4b7e6d5c9dea67bda3ae681abca8` (`FROZEN`, headless freeze).
+Frozen rules SHA-256: `f6174717a48d8c3b95093bc54b9a10038c832e21df89e456cef9ec77d998bdf6` (`FROZEN`, headless freeze).
 [bmc/extract.py](../bmc/extract.py) compiles `tests/e2e_all.k` with `k -O0 --no-bce` and extracts the unmodified C bodies with all K slice bounds (`K_IDX`) and checked arithmetic traps mapped to `__CPROVER_assert(0, ...)`.
 
 | Harness | Verdict | Bound & Reason | Covers | Mutant Proof |

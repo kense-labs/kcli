@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BASE = "4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0"
+BASE = "b8b088b5fc8a6495cc63e7a9ca8b0e41e9247aaa"
 
 SKILLS_ROOT = Path(
     os.environ.get(
