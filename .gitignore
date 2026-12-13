@@ -1,0 +1,6 @@
+build/
+.bmc/
+*.o
+*.c
+*.out
+kcli-e2e-*

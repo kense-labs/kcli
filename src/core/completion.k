@@ -1,0 +1,149 @@
+// Shell completion scripts (bash, zsh, fish) and dynamic __complete candidate protocol.
+namespace kcli;
+
+import std;
+
+fn push_unique_candidate(candidates: u8[>..]&, cand: const u8[:]) {
+    if cand.len == 0 { return; }
+    // Check if cand already exists as a complete line in candidates.
+    var pos: i64 = 0;
+    while pos < candidates.len {
+        var end = pos;
+        while end < candidates.len && candidates[end] != '\n' { end += 1; }
+        if candidates[pos..end] == cand { return; }
+        pos = end + 1;
+    }
+    candidates.append(cand);
+    candidates.push('\n');
+}
+
+fn suggest_if_prefix(candidates: u8[>..]&, cand: const u8[:], prefix: const u8[:]) {
+    if starts_with(cand, prefix) {
+        push_unique_candidate(candidates, cand);
+    }
+}
+
+fn complete_choice_values(f: const FlagSpec&, prefix: const u8[:], head: const u8[:], out: u8[>..]&) {
+    if f.kind != KIND_CHOICE { return; }
+    for item in split(f.choices[..], '|') {
+        if starts_with(item, prefix) {
+            if head.len > 0 {
+                push_unique_candidate(out, str(head, item));
+            } else {
+                push_unique_candidate(out, item);
+            }
+        }
+    }
+}
+
+fn complete_words<Word>(app: const AppSpec&, words: const Word[:], out: u8[>..]&) {
+    out.clear();
+    var check_err: u8[>..] = [];
+    if !validate_app(app, check_err) { return; }
+
+    let cur: const u8[:] = if words.len > 0 { words[words.len - 1][..] } else { "" };
+    let prefix_count = if words.len > 0 { words.len - 1 } else { 0 };
+
+    var inv = Invocation { .. };
+    if !parse_argv_impl(app, words[..prefix_count], inv, true) { return; }
+    if inv.action != ACTION_EXECUTE { return; }
+
+    // Pending value for previous flag?
+    if inv.pending >= 0 {
+        complete_choice_values(app.flags[inv.pending], cur, "", out);
+        return;
+    }
+
+    // Inline --flag=prefix choice completion?
+    if !inv.literal && starts_with(cur, "--") {
+        let name, val, attached = split_once(cur[2..], '=');
+        if attached {
+            let idx = find_flag_by_name(app, inv.command, name);
+            if idx >= 0 {
+                complete_choice_values(app.flags[idx], val, str("--", name, "="), out);
+            }
+            return;
+        }
+        // Complete long option names.
+        for f in app.flags {
+            if flag_visible(app, inv.command, f) {
+                suggest_if_prefix(out, str("--", f.name[..]), cur);
+            }
+        }
+        suggest_if_prefix(out, "--help", cur);
+        if app.version.len > 0 { suggest_if_prefix(out, "--version", cur); }
+        return;
+    }
+
+    if !inv.literal && starts_with(cur, "-") {
+        for f in app.flags {
+            if flag_visible(app, inv.command, f) {
+                suggest_if_prefix(out, str("--", f.name[..]), cur);
+                if f.short != 0 {
+                    var sh: u8[2] = ['-', f.short];
+                    suggest_if_prefix(out, sh[..], cur);
+                }
+            }
+        }
+        suggest_if_prefix(out, "-h", cur);
+        return;
+    }
+
+    // Complete subcommands when no positionals yet.
+    if inv.positionals.len == 0 {
+        for i in 1..app.commands.len {
+            let sub = app.commands[i];
+            if sub.parent == inv.command && !sub.hidden {
+                suggest_if_prefix(out, sub.name[..], cur);
+            }
+        }
+        if inv.command == 0 {
+            suggest_if_prefix(out, "help", cur);
+            suggest_if_prefix(out, "completion", cur);
+        }
+    }
+}
+
+fn generate_completion_script(app: const AppSpec&, shell: const u8[:], out: u8[>..]&) -> bool {
+    out.clear();
+    if app.commands.len == 0 { return false; }
+    let prog = app.commands[0].name[..];
+    var fn_name: u8[>..] = [];
+    fn_name.append("_kcli_");
+    for b in prog {
+        fn_name.push(if is_ascii_letter(b) || is_ascii_digit(b) { b } else { '_' });
+    }
+    if shell == "bash" {
+        format(out,
+            fn_name[..], "() {\n",
+            "  local IFS=$'\\n'\n",
+            "  local words=(\"${COMP_WORDS[@]:1:COMP_CWORD}\")\n",
+            "  COMPREPLY=($(\"", prog, "\" __complete \"${words[@]}\"))\n",
+            "}\n",
+            "complete -o default -F ", fn_name[..], " ", prog, "\n");
+        return true;
+    }
+    if shell == "zsh" {
+        format(out,
+            "#compdef ", prog, "\n",
+            fn_name[..], "() {\n",
+            "  local -a completions\n",
+            "  completions=(${(f)\"$(\"", prog, "\" __complete \"${words[@]:1:$((CURRENT-1))}\")\"})\n",
+            "  compadd -a completions\n",
+            "}\n",
+            "compdef ", fn_name[..], " ", prog, "\n");
+        return true;
+    }
+    if shell == "fish" {
+        format(out,
+            "function ", fn_name[..], "\n",
+            "  set -l tokens (commandline -opc)\n",
+            "  set -l cur (commandline -ct)\n",
+            "  set -e tokens[1]\n",
+            "  \"", prog, "\" __complete $tokens $cur\n",
+            "end\n",
+            "complete -c ", prog, " -f -a '(", fn_name[..], ")'\n");
+        return true;
+    }
+    return false;
+}
