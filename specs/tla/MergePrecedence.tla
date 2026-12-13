@@ -1,12 +1,14 @@
 ---- MODULE MergePrecedence ----
-\* sync: 41a9f6ace45f7a932e73874bcda0b74b21d444e4
+\* sync: 4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
 \* Formal model of kcli's 4-layer configuration merge (CLI > Env > Config > Default),
-\* constraint enforcement (Required, Conflicts, Requires), and sensitive redaction.
+\* switch active-vs-present semantics (e.g. --tls=false --insecure),
+\* constraint enforcement (Required, Conflicts, Requires), and multi-channel sensitive redaction.
 
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
     Flags,          \* Set of flag IDs
+    SwitchFlags,    \* Subset of Flags with KIND_SWITCH ("true" | "false")
     ReqFlags,       \* Subset of Flags marked @Required
     SensFlags,      \* Subset of Flags marked @Sensitive
     ConflictPair,   \* Pair {f1, f2} of mutually conflicting flags
@@ -20,104 +22,136 @@ SRC_CONFIG  == 2
 SRC_ENV     == 3
 SRC_CLI     == 4
 
-VARIABLES
-    has_def,        \* anchor has_def: src/core/merge.k:64@41a9f6ace45f7a932e73874bcda0b74b21d444e4
-    has_cfg,        \* anchor has_cfg: src/core/merge.k:62@41a9f6ace45f7a932e73874bcda0b74b21d444e4
-    has_env,        \* anchor has_env: src/core/merge.k:57@41a9f6ace45f7a932e73874bcda0b74b21d444e4
-    has_cli,        \* anchor has_cli: src/core/merge.k:53@41a9f6ace45f7a932e73874bcda0b74b21d444e4
-    resolved_src,   \* anchor resolved_src: src/core/merge.k:65-99@41a9f6ace45f7a932e73874bcda0b74b21d444e4
-    present,        \* anchor present: src/core/merge.k:70-96@41a9f6ace45f7a932e73874bcda0b74b21d444e4
-    leaked,         \* anchor leaked: src/core/merge.k:179-185@41a9f6ace45f7a932e73874bcda0b74b21d444e4
-    phase           \* anchor phase: model-only — models collect -> resolve -> check -> execute/reject lifecycle
+DiagChannels == {"source_report", "bind_err", "help_default"}
 
-vars == <<has_def, has_cfg, has_env, has_cli, resolved_src, present, leaked, phase>>
+VARIABLES
+    def_val,        \* anchor def_val: src/core/merge.k:79@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+    cfg_val,        \* anchor cfg_val: src/core/merge.k:76-77@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+    env_val,        \* anchor env_val: src/core/merge.k:71-72@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+    cli_val,        \* anchor cli_val: src/core/merge.k:50-68@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+    resolved_src,   \* anchor resolved_src: src/core/merge.k:80-122@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+    resolved_val,   \* anchor resolved_val: src/core/merge.k:86-120@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+    present,        \* anchor present: src/core/merge.k:85-118@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+    active,         \* anchor active: src/core/merge.k:87-119@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+    emitted_plain,  \* anchor emitted_plain: src/core/merge.k:205-217@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+    phase           \* anchor phase: model-only — models collect -> resolve -> check -> emit -> done lifecycle
+
+vars == <<def_val, cfg_val, env_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain, phase>>
 
 ExpectedRank(f) ==
-    IF has_cli[f] THEN SRC_CLI
-    ELSE IF has_env[f] THEN SRC_ENV
-    ELSE IF has_cfg[f] THEN SRC_CONFIG
-    ELSE IF has_def[f] THEN SRC_DEFAULT
+    IF cli_val[f] /= "none" THEN SRC_CLI
+    ELSE IF env_val[f] /= "none" THEN SRC_ENV
+    ELSE IF cfg_val[f] /= "none" THEN SRC_CONFIG
+    ELSE IF def_val[f] /= "none" THEN SRC_DEFAULT
     ELSE SRC_NONE
 
-Init ==
-    /\ has_def      = [f \in Flags |-> FALSE]
-    /\ has_cfg      = [f \in Flags |-> FALSE]
-    /\ has_env      = [f \in Flags |-> FALSE]
-    /\ has_cli      = [f \in Flags |-> FALSE]
-    /\ resolved_src = [f \in Flags |-> SRC_NONE]
-    /\ present      = [f \in Flags |-> FALSE]
-    /\ leaked       = FALSE
-    /\ phase        = "collect"
+ExpectedVal(f) ==
+    IF cli_val[f] /= "none" THEN cli_val[f]
+    ELSE IF env_val[f] /= "none" THEN env_val[f]
+    ELSE IF cfg_val[f] /= "none" THEN cfg_val[f]
+    ELSE def_val[f]
 
-\* anchor SupplyDefault: src/core/merge.k:64@41a9f6ace45f7a932e73874bcda0b74b21d444e4
+AllowedValues(f) == IF f \in SwitchFlags THEN {"true", "false"} ELSE {"val"}
+
+Init ==
+    /\ def_val       = [f \in Flags |-> "none"]
+    /\ cfg_val       = [f \in Flags |-> "none"]
+    /\ env_val       = [f \in Flags |-> "none"]
+    /\ cli_val       = [f \in Flags |-> "none"]
+    /\ resolved_src  = [f \in Flags |-> SRC_NONE]
+    /\ resolved_val  = [f \in Flags |-> "none"]
+    /\ present       = [f \in Flags |-> FALSE]
+    /\ active        = [f \in Flags |-> FALSE]
+    /\ emitted_plain = {}
+    /\ phase         = "collect"
+
+\* anchor SupplyDefault: src/core/merge.k:79@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
 SupplyDefault(f) ==
     /\ phase = "collect"
-    /\ ~has_def[f]
-    /\ has_def' = [has_def EXCEPT ![f] = TRUE]
-    /\ UNCHANGED <<has_cfg, has_env, has_cli, resolved_src, present, leaked, phase>>
+    /\ def_val[f] = "none"
+    /\ \E v \in AllowedValues(f) :
+        def_val' = [def_val EXCEPT ![f] = v]
+    /\ UNCHANGED <<cfg_val, env_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain, phase>>
 
-\* anchor SupplyConfig: src/core/merge.k:60-62@41a9f6ace45f7a932e73874bcda0b74b21d444e4
+\* anchor SupplyConfig: src/core/merge.k:75-77@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
 SupplyConfig(f) ==
     /\ phase = "collect"
-    /\ ~has_cfg[f]
-    /\ has_cfg' = [has_cfg EXCEPT ![f] = TRUE]
-    /\ UNCHANGED <<has_def, has_env, has_cli, resolved_src, present, leaked, phase>>
+    /\ cfg_val[f] = "none"
+    /\ \E v \in AllowedValues(f) :
+        cfg_val' = [cfg_val EXCEPT ![f] = v]
+    /\ UNCHANGED <<def_val, env_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain, phase>>
 
-\* anchor SupplyEnv: src/core/merge.k:56-57@41a9f6ace45f7a932e73874bcda0b74b21d444e4
+\* anchor SupplyEnv: src/core/merge.k:71-72@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
 SupplyEnv(f) ==
     /\ phase = "collect"
-    /\ ~has_env[f]
-    /\ has_env' = [has_env EXCEPT ![f] = TRUE]
-    /\ UNCHANGED <<has_def, has_cfg, has_cli, resolved_src, present, leaked, phase>>
+    /\ env_val[f] = "none"
+    /\ \E v \in AllowedValues(f) :
+        env_val' = [env_val EXCEPT ![f] = v]
+    /\ UNCHANGED <<def_val, cfg_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain, phase>>
 
-\* anchor SupplyCli: src/core/merge.k:45-53@41a9f6ace45f7a932e73874bcda0b74b21d444e4
+\* anchor SupplyCli: src/core/merge.k:50-68@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
 SupplyCli(f) ==
     /\ phase = "collect"
-    /\ ~has_cli[f]
-    /\ has_cli' = [has_cli EXCEPT ![f] = TRUE]
-    /\ UNCHANGED <<has_def, has_cfg, has_env, resolved_src, present, leaked, phase>>
+    /\ cli_val[f] = "none"
+    /\ \E v \in AllowedValues(f) :
+        cli_val' = [cli_val EXCEPT ![f] = v]
+    /\ UNCHANGED <<def_val, cfg_val, env_val, resolved_src, resolved_val, present, active, emitted_plain, phase>>
 
-\* anchor ResolveLayers: src/core/merge.k:13-19@41a9f6ace45f7a932e73874bcda0b74b21d444e4
-\* anchor ResolveLayers: src/core/merge.k:65-99@41a9f6ace45f7a932e73874bcda0b74b21d444e4
+\* anchor ResolveLayers: src/core/merge.k:13-19@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+\* anchor ResolveLayers: src/core/merge.k:80-122@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
 ResolveLayers ==
     /\ phase = "collect"
-    /\ resolved_src' = [f \in Flags |->
-            IF has_cli[f] THEN SRC_CLI
-            ELSE IF has_env[f] THEN SRC_ENV
-            ELSE IF has_cfg[f] THEN SRC_CONFIG
-            ELSE IF has_def[f] THEN SRC_DEFAULT
-            ELSE SRC_NONE]
-    /\ present' = [f \in Flags |-> has_cli[f] \/ has_env[f] \/ has_cfg[f]]
+    /\ LET rsrc == [f \in Flags |->
+                IF cli_val[f] /= "none" THEN SRC_CLI
+                ELSE IF env_val[f] /= "none" THEN SRC_ENV
+                ELSE IF cfg_val[f] /= "none" THEN SRC_CONFIG
+                ELSE IF def_val[f] /= "none" THEN SRC_DEFAULT
+                ELSE SRC_NONE]
+           rval == [f \in Flags |->
+                IF cli_val[f] /= "none" THEN cli_val[f]
+                ELSE IF env_val[f] /= "none" THEN env_val[f]
+                ELSE IF cfg_val[f] /= "none" THEN cfg_val[f]
+                ELSE def_val[f]]
+           pres == [f \in Flags |-> rsrc[f] \in {SRC_CLI, SRC_ENV, SRC_CONFIG}]
+           act  == [f \in Flags |->
+                IF f \in SwitchFlags THEN (pres[f] /\ rval[f] = "true")
+                ELSE pres[f]]
+       IN /\ resolved_src' = rsrc
+          /\ resolved_val' = rval
+          /\ present'      = pres
+          /\ active'       = act
     /\ phase' = "resolved"
-    /\ UNCHANGED <<has_def, has_cfg, has_env, has_cli, leaked>>
+    /\ UNCHANGED <<def_val, cfg_val, env_val, cli_val, emitted_plain>>
 
 MissingRequired == \E f \in ReqFlags : ~present[f]
-HasConflict     == \A f \in ConflictPair : present[f]
-MissingDep      == present[DepFrom] /\ ~present[DepTo]
+HasConflict     == \A f \in ConflictPair : active[f]
+MissingDep      == active[DepFrom] /\ ~active[DepTo]
 
-\* anchor CheckAndExecute: src/core/merge.k:103-132@41a9f6ace45f7a932e73874bcda0b74b21d444e4
+\* anchor CheckAndExecute: src/core/merge.k:126-158@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
 CheckAndExecute ==
     /\ phase = "resolved"
     /\ ~MissingRequired
     /\ ~HasConflict
     /\ ~MissingDep
     /\ phase' = "executed"
-    /\ UNCHANGED <<has_def, has_cfg, has_env, has_cli, resolved_src, present, leaked>>
+    /\ UNCHANGED <<def_val, cfg_val, env_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain>>
 
-\* anchor CheckAndReject: src/core/merge.k:108-129@41a9f6ace45f7a932e73874bcda0b74b21d444e4
+\* anchor CheckAndReject: src/core/merge.k:131-155@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
 CheckAndReject ==
     /\ phase = "resolved"
     /\ (MissingRequired \/ HasConflict \/ MissingDep)
     /\ phase' = "rejected"
-    /\ UNCHANGED <<has_def, has_cfg, has_env, has_cli, resolved_src, present, leaked>>
+    /\ UNCHANGED <<def_val, cfg_val, env_val, cli_val, resolved_src, resolved_val, present, active, emitted_plain>>
 
-\* anchor EmitReport: src/core/merge.k:175-186@41a9f6ace45f7a932e73874bcda0b74b21d444e4
-EmitReport(f) ==
+\* anchor EmitReport: src/core/merge.k:205-217@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+\* anchor EmitReport: src/core/help.k:225-234@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+\* anchor EmitReport: src/derive/bind.k:160-165@4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0
+EmitReport(f, ch) ==
     /\ phase \in {"executed", "rejected"}
-    /\ ~leaked
-    /\ leaked' = IF f \in SensFlags THEN FALSE ELSE leaked
+    /\ ch \in DiagChannels
+    /\ emitted_plain' = IF f \notin SensFlags THEN emitted_plain \cup {<<f, ch>>} ELSE emitted_plain
     /\ phase' = "reported"
-    /\ UNCHANGED <<has_def, has_cfg, has_env, has_cli, resolved_src, present>>
+    /\ UNCHANGED <<def_val, cfg_val, env_val, cli_val, resolved_src, resolved_val, present, active>>
 
 \* anchor Done: model-only — terminal stutter action for deadlock checking
 Done ==
@@ -132,7 +166,7 @@ Next ==
     \/ ResolveLayers
     \/ CheckAndExecute
     \/ CheckAndReject
-    \/ \E f \in Flags : EmitReport(f)
+    \/ \E f \in Flags, ch \in DiagChannels : EmitReport(f, ch)
     \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -141,16 +175,22 @@ Spec == Init /\ [][Next]_vars
 
 StrictPrecedence ==
     (phase \in {"resolved", "executed", "rejected", "reported"}) =>
-        \A f \in Flags : resolved_src[f] = ExpectedRank(f)
+        \A f \in Flags : resolved_src[f] = ExpectedRank(f) /\ resolved_val[f] = ExpectedVal(f)
 
-NoSensitiveLeak == ~leaked
+ActiveSemantics ==
+    (phase \in {"resolved", "executed", "rejected", "reported"}) =>
+        \A f \in Flags :
+            active[f] = (IF f \in SwitchFlags THEN (present[f] /\ resolved_val[f] = "true") ELSE present[f])
+
+NoSensitiveLeak ==
+    \A pair \in emitted_plain : pair[1] \notin SensFlags
 
 ConflictSoundness ==
-    (phase = "executed") => ~(\A f \in ConflictPair : present[f])
+    (phase = "executed") => ~(\A f \in ConflictPair : active[f])
 
 RequireSoundness ==
     (phase = "executed") =>
         (/\ (\A f \in ReqFlags : present[f])
-         /\ (present[DepFrom] => present[DepTo]))
+         /\ (active[DepFrom] => active[DepTo]))
 
 ====

@@ -1,4 +1,4 @@
-"""Extract unmodified K-compiled C functions (strict_parse_i64 and close_spelling) for CBMC."""
+"""Extract unmodified K-compiled C functions (strict_parse_i64, close_spelling, utf8_display_width) for CBMC."""
 import re
 import subprocess
 from pathlib import Path
@@ -25,15 +25,22 @@ def unique(pattern):
 
 parse_fn = unique(r"^static uint8_t (kcli_strict_parse_i64_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 spell_fn = unique(r"^static uint8_t (kcli_close_spelling_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+utf8_fn = unique(r"^static k_i64 (kcli_utf8_display_width_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 
 if parse_fn[0].count("K_IDX(") < 3:
     raise SystemExit("Expected checked slice reads in strict_parse_i64")
 if spell_fn[0].count("K_IDX(") < 8:
     raise SystemExit("Expected checked slice reads in close_spelling")
+if utf8_fn[0].count("K_IDX(") < 3:
+    raise SystemExit("Expected checked slice reads in utf8_display_width")
 
 idx_macro = unique(r"^#define K_IDX\(i, n, f, l\) \\\n.*\\\n.*")[0]
 
-common_prelude = """\
+# Collect any k_fileN constants referenced inside the extracted functions.
+file_syms = sorted(set(re.findall(r"\bk_file\d+\b", parse_fn[0] + spell_fn[0] + utf8_fn[0])))
+file_decls = "\n".join(f'static const char *{sym} = "kcli_src";' for sym in file_syms)
+
+common_prelude = f"""\
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -45,32 +52,34 @@ common_prelude = """\
 
 typedef int64_t k_i64;
 typedef uint64_t k_u64;
-typedef struct { uint8_t *data; int64_t len; } sl_u8;
+typedef uint32_t k_u32;
+typedef struct {{ uint8_t *data; int64_t len; }} sl_u8;
 typedef int64_t *r_i64;
-static const char *k_file3 = "src/core/schema.k";
+{file_decls}
 
-static inline int64_t k_add_i64(int64_t a, int64_t b, const char *f, int l) {
+static inline int64_t k_add_i64(int64_t a, int64_t b, const char *f, int l) {{
     (void)f; (void)l;
     __int128 r = (__int128)a + (__int128)b;
     __CPROVER_assert(r >= (-9223372036854775807LL - 1) && r <= 9223372036854775807LL, "K i64 add overflow");
     return (int64_t)r;
-}
-static inline int64_t k_sub_i64(int64_t a, int64_t b, const char *f, int l) {
+}}
+static inline int64_t k_sub_i64(int64_t a, int64_t b, const char *f, int l) {{
     (void)f; (void)l;
     __int128 r = (__int128)a - (__int128)b;
     __CPROVER_assert(r >= (-9223372036854775807LL - 1) && r <= 9223372036854775807LL, "K i64 sub overflow");
     return (int64_t)r;
-}
-static inline int64_t k_neg_i64(int64_t a, const char *f, int l) {
+}}
+static inline int64_t k_neg_i64(int64_t a, const char *f, int l) {{
     (void)f; (void)l;
     __CPROVER_assert(a != (-9223372036854775807LL - 1), "K i64 neg overflow");
     return -a;
-}
-static inline uint8_t k_sub_u8(uint8_t a, uint8_t b) { return (uint8_t)(a - b); }
+}}
+static inline uint8_t k_sub_u8(uint8_t a, uint8_t b) {{ return (uint8_t)(a - b); }}
 #define k_sub_u64(a, b) ((uint64_t)(a) - (uint64_t)(b))
 #define k_add_u64(a, b) ((uint64_t)(a) + (uint64_t)(b))
 #define k_mul_u64(a, b) ((uint64_t)(a) * (uint64_t)(b))
 #define k_div_u64(a, b, f, l) (__CPROVER_assert((uint64_t)(b) != 0, "K u64 div by zero"), (uint64_t)(a) / (uint64_t)(b))
+#define k_shl_u32(a, b) ((uint32_t)(a) << (uint32_t)(b))
 """ + idx_macro + "\n"
 
 (BMC_DIR / "strict_parse_i64.h").write_text(
@@ -79,4 +88,7 @@ static inline uint8_t k_sub_u8(uint8_t a, uint8_t b) { return (uint8_t)(a - b); 
 (BMC_DIR / "close_spelling.h").write_text(
     common_prelude + "\n" + spell_fn[0] + "\n#define kcli_spell_target " + spell_fn[1] + "\n"
 )
-print("Extracted:", parse_fn[1], "and", spell_fn[1])
+(BMC_DIR / "utf8_width.h").write_text(
+    common_prelude + "\n" + utf8_fn[0] + "\n#define kcli_utf8_target " + utf8_fn[1] + "\n"
+)
+print("Extracted:", parse_fn[1], spell_fn[1], utf8_fn[1])

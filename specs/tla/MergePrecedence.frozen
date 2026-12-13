@@ -1,15 +1,18 @@
-# model-check-design freeze: spec=MergePrecedence.tla config=MergePrecedence.cfg at 2026-12-13T14:59Z
+# model-check-design freeze: spec=MergePrecedence.tla config=MergePrecedence.cfg at 2026-12-13T15:24Z
 # Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
-inv 178514a46f4ee123a42c3dd0dc2c7d94c082a27fed2ed57d713c7d08656a1db1 StrictPrecedence
-inv a2a96663ca6f0f50847d7b0ac2d449039a1a93e71effbee559680c3338921548 NoSensitiveLeak
-inv 5edbda350c8b9d7ed7e124c66ef075aadcf5e31150eea00a894c173ba1e84000 ConflictSoundness
-inv 566a8bab4da5fc98d15bcad4a8e84657a4edbbb0dfa65523d9c96680119e6d99 RequireSoundness
+inv 5a459a929bc786214043fd9edf1d8dc8f64e13753c73954bbb894514fcf58b02 StrictPrecedence
+inv 9c66ff3cbc52aadc7b5ef75a26b9ded9695e5f53702b95ea3e3dd07231bb5994 ActiveSemantics
+inv 6e4821a6af68332dbb565db4bf9cbdb614259df708e0b45f31c3986301eb4366 NoSensitiveLeak
+inv 1a8e5659bfed3dbc12a0fbe6e92133b18904640f8e417325fa244877438b6ee8 ConflictSoundness
+inv 1f121a1321aef607753a130fd574d61a9f8b2b86f991a7ad1cd8358fde67440c RequireSoundness
 const Flags {"tls", "cert", "insecure"}
+const SwitchFlags {"tls", "insecure"}
 const ReqFlags {}
 const SensFlags {"cert"}
 const ConflictPair {"tls", "insecure"}
 const DepFrom "tls"
 const DepTo "cert"
+size DiagChannels 3
 size SRC_CLI 4
 size SRC_CONFIG 2
 size SRC_DEFAULT 1

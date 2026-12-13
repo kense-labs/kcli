@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BASE = "41a9f6ace45f7a932e73874bcda0b74b21d444e4"
+BASE = "4f49175349fc5ce0fdb1eb87a529e5d0224ac8c0"
 
 SKILLS_ROOT = Path(
     os.environ.get(
@@ -58,11 +58,20 @@ def verify_tla():
         run(str(TLA / "freeze.sh"), "check", SPEC, "--config", cfg)
         run(str(TLA / "model-check-design.sh"), SPEC, "--config", cfg, expect="VERDICT: PASS")
 
+    spec_lines = (ROOT / SPEC).read_text().splitlines()
+
+    def find_line(substr, occurrence=0):
+        matches = [i for i, text in enumerate(spec_lines, 1) if substr in text]
+        if not matches:
+            raise SystemExit(f"Line not found for {substr!r}")
+        return matches[occurrence]
+
     mutations = [
-        (85, "SRC_CLI", "SRC_ENV", "StrictPrecedence"),
-        (102, "~HasConflict", "TRUE", "ConflictSoundness"),
-        (103, "~MissingDep", "TRUE", "RequireSoundness"),
-        (118, "THEN FALSE", "THEN TRUE", "NoSensitiveLeak"),
+        (find_line('IF cli_val[f] /= "none" THEN SRC_CLI', -1), "SRC_CLI", "SRC_ENV", "StrictPrecedence"),
+        (find_line('IF f \\in SwitchFlags THEN (pres[f] /\\ rval[f] = "true")'), 'rval[f] = "true"', "TRUE", "ActiveSemantics"),
+        (find_line("/\\ ~HasConflict"), "~HasConflict", "TRUE", "ConflictSoundness"),
+        (find_line("/\\ ~MissingDep"), "~MissingDep", "TRUE", "RequireSoundness"),
+        (find_line("IF f \\notin SensFlags THEN emitted_plain"), "f \\notin SensFlags", "TRUE", "NoSensitiveLeak"),
     ]
     for line, old, new, inv in mutations:
         run(
@@ -128,6 +137,27 @@ def verify_bmc():
     if hdr2.read_bytes() != orig2:
         raise SystemExit("close_spelling.h was not restored")
 
+    # Target 3: utf8_display_width (0..8 symbolic bytes)
+    cmd_utf8 = [
+        "cbmc", "-I.bmc", "bmc/utf8_width_bmc.c", "--function", "harness", "--unwind", "9",
+    ]
+    v3 = run(str(BMC / "bmc-run.sh"), ".bmc/utf8_width.log", *cmd_utf8, expect="VERIFIED")
+    if "covers 8/8 reached" not in v3:
+        raise SystemExit("Incomplete covers in utf8_display_width")
+
+    hdr3 = ROOT / ".bmc/utf8_width.h"
+    orig3 = hdr3.read_bytes()
+    l3, = [i for i, line in enumerate(hdr3.read_text().splitlines(), 1)
+           if "w_g = k_add_i64(w_g, 2," in line]
+    run(
+        str(BMC / "plant-mutant.sh"), str(hdr3), str(l3),
+        "k_add_i64(w_g, 2,", "k_add_i64(w_g, 1,", "--",
+        str(BMC / "bmc-run.sh"), ".bmc/utf8_width_mutant.log", *cmd_utf8,
+        expect="CAUGHT",
+    )
+    if hdr3.read_bytes() != orig3:
+        raise SystemExit("utf8_width.h was not restored")
+
     run(str(BMC / "escape-hatches.sh"), BASE, expect="0 new escape hatch")
 
 
@@ -135,4 +165,4 @@ if __name__ == "__main__":
     prepare()
     verify_tla()
     verify_bmc()
-    print("\nALL FORMAL VERIFICATION CHECKS PASSED (TLA+ TLC + CBMC 6.11.0).")
+    print("\nALL FORMAL VERIFICATION CHECKS PASSED (TLA+ TLC [5 invariants] + CBMC 6.11.0 [3 targets]).")
