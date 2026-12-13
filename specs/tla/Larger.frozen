@@ -1,0 +1,27 @@
+# model-check-design freeze: spec=MergePrecedence.tla config=Larger.cfg at 2026-12-13T14:59Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv 178514a46f4ee123a42c3dd0dc2c7d94c082a27fed2ed57d713c7d08656a1db1 StrictPrecedence
+inv a2a96663ca6f0f50847d7b0ac2d449039a1a93e71effbee559680c3338921548 NoSensitiveLeak
+inv 5edbda350c8b9d7ed7e124c66ef075aadcf5e31150eea00a894c173ba1e84000 ConflictSoundness
+inv 566a8bab4da5fc98d15bcad4a8e84657a4edbbb0dfa65523d9c96680119e6d99 RequireSoundness
+const Flags {"tls", "cert", "insecure", "token"}
+const ReqFlags {"token"}
+const SensFlags {"token", "cert"}
+const ConflictPair {"tls", "insecure"}
+const DepFrom "tls"
+const DepTo "cert"
+size SRC_CLI 4
+size SRC_CONFIG 2
+size SRC_DEFAULT 1
+size SRC_ENV 3
+size SRC_NONE 0
+action CheckAndExecute
+action CheckAndReject
+action Done
+action EmitReport
+action ResolveLayers
+action SupplyCli
+action SupplyConfig
+action SupplyDefault
+action SupplyEnv
+deadlock on
