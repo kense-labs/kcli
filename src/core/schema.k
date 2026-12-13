@@ -3,6 +3,8 @@ namespace kcli;
 
 import std;
 
+const API_VERSION: i64 = 1;
+
 const KIND_SWITCH:  i64 = 0;
 const KIND_TEXT:    i64 = 1;
 const KIND_INTEGER: i64 = 2;
@@ -81,8 +83,9 @@ struct FlagSpec {
     inherit:          bool      = false,
     sensitive:        bool      = false,
     allow_dash_value: bool      = false,
-    conflicts_with:   u8[..127] = "",
-    requires_flag:    u8[..127] = "",
+    conflicts_with:    u8[..127] = "",
+    requires_flag:     u8[..127] = "",
+    deprecated_reason: u8[..127] = "",
 }
 
 struct PositionalSpec {

@@ -36,7 +36,7 @@ fn complete_choice_values(f: const FlagSpec&, prefix: const u8[:], head: const u
     }
 }
 
-fn complete_words<Word>(app: const AppSpec&, words: const Word[:], out: u8[>..]&) {
+fn complete_words_with<Provider, Word>(app: const AppSpec&, words: const Word[:], out: u8[>..]&) {
     out.clear();
     var check_err: u8[>..] = [];
     if !validate_app(app, check_err) { return; }
@@ -79,17 +79,27 @@ fn complete_words<Word>(app: const AppSpec&, words: const Word[:], out: u8[>..]&
 
     // Pending value for previous flag?
     if inv.pending >= 0 {
-        complete_choice_values(app.flags[inv.pending], cur, "", out);
+        let pf = app.flags[inv.pending];
+        if pf.kind == KIND_CHOICE {
+            complete_choice_values(pf, cur, "", out);
+        } else {
+            Provider(inv.command, pf.name[..], cur, "", out);
+        }
         return;
     }
 
-    // Inline --flag=prefix choice completion?
+    // Inline --flag=prefix completion?
     if !inv.literal && starts_with(cur, "--") {
         let name, val, attached = split_once(cur[2..], '=');
         if attached {
             let idx = find_flag_by_name(app, inv.command, name);
             if idx >= 0 {
-                complete_choice_values(app.flags[idx], val, str("--", name, "="), out);
+                let head = str("--", name, "=");
+                if app.flags[idx].kind == KIND_CHOICE {
+                    complete_choice_values(app.flags[idx], val, head[..], out);
+                } else {
+                    Provider(inv.command, name, val, head[..], out);
+                }
             }
             return;
         }
@@ -131,6 +141,14 @@ fn complete_words<Word>(app: const AppSpec&, words: const Word[:], out: u8[>..]&
             suggest_if_prefix(out, "completion", cur);
         }
     }
+    // Allow dynamic runtime positional suggestions as well.
+    Provider(inv.command, "", cur, "", out);
+}
+
+fn complete_words<Word>(app: const AppSpec&, words: const Word[:], out: u8[>..]&) {
+    complete_words_with(app, words, out) { cmd, flag, prefix, head, buf =>
+        let _ = cmd; let _ = flag; let _ = prefix; let _ = head; let _ = buf;
+    };
 }
 
 fn generate_completion_script(app: const AppSpec&, shell: const u8[:], out: u8[>..]&) -> bool {

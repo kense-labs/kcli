@@ -3,6 +3,7 @@ import .src.context;
 import .src.core.schema;
 import .src.core.parse;
 import .src.core.merge;
+import .src.core.config;
 import .src.core.help;
 import .src.core.completion;
 import .src.derive.decorators;

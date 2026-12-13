@@ -1,6 +1,6 @@
 package {
     name = "kcli"
-    version = "0.1.0"
+    version = "1.0.0"
     license = "MIT"
     description = "100% Pure-K declarative compile-time CLI framework with zero-C/FFI, layered config precedence, adaptive help, shell completions, and formal verification."
     edition = "2026"

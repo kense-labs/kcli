@@ -242,6 +242,10 @@ fn render_help(app: const AppSpec&, command: i64, cols: i64, color: bool, out: u
                 format(desc, "[default: ", f.default_value[..], "]");
             }
         }
+        if f.deprecated_reason.len > 0 {
+            if desc.len > 0 { desc.push(' '); }
+            format(desc, "[deprecated: ", f.deprecated_reason[..], "]");
+        }
         append_wrapped_desc(out, desc[..], opt_width + 4, max_cols);
         out.push('\n');
     }

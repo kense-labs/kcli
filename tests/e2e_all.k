@@ -103,6 +103,15 @@ root struct E2eNote {
     @kcli::Env("E2E_LBL")
     lbls: (u8[..63])[>..] = [],
 
+    @kcli::Flag("old-opt", "Deprecated flag")
+    @kcli::Deprecated("use --body instead")
+    old_opt: bool = false,
+
+    @kcli::Flag("path", "Long path list")
+    @kcli::Repeatable
+    @kcli::Sensitive
+    paths: (u8[..255])[>..] = [],
+
     @kcli::Positional("ITEMS", "Variadic items")
     @kcli::Variadic
     items: (u8[..63])[>..] = [],
@@ -661,6 +670,63 @@ fn test_all_derive_help_completion_branches() {
     var i32_f: i32 = 0; assert(!kcli::bind_field(i32_f, "9999999999", 1, false, "--i32", false, fb_err));
     assert(!kcli::bind_field(i32_f, "true", 2147483648, true, "--cnt", false, fb_err));
     var fl_f: f64 = 0.0; assert(!kcli::bind_field(fl_f, "nan", 1, false, "--f", false, fb_err));
+
+    // GA additions coverage: config_parse_kv, @Deprecated (color/plain/quiet), (u8[..255])[>..], complete_words_with
+    assert(kcli::API_VERSION == 1);
+    var kv_entries: kcli::ConfigEntry[>..] = [];
+    assert(kcli::config_parse_kv("# c\n a = 1 \r\n b = \"two\"\n c = 'three'\n", kv_entries) && kv_entries.len == 3);
+    assert(!kcli::config_parse_kv("no_eq\n", kv_entries));
+    assert(!kcli::config_parse_kv("bad key=1\n", kv_entries));
+
+    // Deprecated flag warning in color mode, plain mode, and quiet mode + help rendering
+    kcli::ctx_init_memory(ctx, true, 80);
+    let a_dep: (const u8[:])[4] = ["note", "--old-opt", "--path", "/opt/enterprise/app/config.kcl"];
+    assert(kcli::run_app(app, ctx, a_dep[..], cfg[..]) { spec, c, inv =>
+        var nt = E2eNote { .. };
+        assert(kcli::bind_struct(spec, inv, nt));
+        assert(nt.old_opt && nt.paths.len == 1 && nt.paths[0][..] == "/opt/enterprise/app/config.kcl");
+        let _ = c; kcli::EXIT_OK
+    } == kcli::EXIT_OK);
+    assert(find(ctx.err_buf[..], "\x1b[1;33mwarning:\x1b[0m") >= 0);
+
+    kcli::ctx_init_memory(ctx, false, 80);
+    assert(kcli::run_app(app, ctx, a_dep[..], cfg[..]) { s, c, i =>
+        let _ = s; let _ = c; let _ = i; kcli::EXIT_OK
+    } == kcli::EXIT_OK && find(ctx.err_buf[..], "warning: option '--old-opt'") >= 0);
+
+    kcli::ctx_init_memory(ctx, false, 80);
+    ctx.quiet = true;
+    assert(kcli::run_app(app, ctx, a_dep[..], cfg[..]) { s, c, i =>
+        let _ = s; let _ = c; let _ = i; kcli::EXIT_OK
+    } == kcli::EXIT_OK && ctx.err_buf.len == 0);
+
+    var h_note: u8[>..] = [];
+    kcli::render_help(app, c_note, 100, false, h_note);
+    assert(find(h_note[..], "[deprecated: use --body instead]") >= 0);
+
+    // (u8[..255])[>..] overflow (sensitive and non-sensitive)
+    var long300: u8[>..] = [];
+    for _ in 300 { long300.push('x'); }
+    var p255: (u8[..255])[>..] = [];
+    fb_err.clear();
+    assert(!kcli::bind_field(p255, long300[..], 1, false, "--path", true, fb_err) && find(fb_err[..], "<redacted>") >= 0);
+    fb_err.clear();
+    assert(!kcli::bind_field(p255, long300[..], 1, false, "--path", false, fb_err) && find(fb_err[..], "maximum length 255") >= 0);
+
+    // Dynamic completion provider (pending non-choice, attached non-choice, positional)
+    let w_dp1: (const u8[:])[3] = ["note", "--body", "he"];
+    kcli::complete_words_with(app, w_dp1[..], out) { cmd, flag, prefix, head, buf =>
+        let _ = cmd; let _ = head;
+        if flag == "body" { kcli::suggest_if_prefix(buf, "hello", prefix); }
+    };
+    assert(out[..] == "hello\n");
+
+    let w_dp2: (const u8[:])[2] = ["note", "--body=he"];
+    kcli::complete_words_with(app, w_dp2[..], out) { cmd, flag, prefix, head, buf =>
+        let _ = cmd;
+        if flag == "body" { kcli::suggest_if_prefix(buf, str(head, "hello"), str(head, prefix)); }
+    };
+    assert(out[..] == "--body=hello\n");
 
     let c_miss: (const u8[:])[1] = ["completion"];
     assert(kcli::run_app(app, ctx, c_miss[..], cfg[..]) { s, c, i =>

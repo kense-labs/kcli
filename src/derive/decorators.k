@@ -23,5 +23,6 @@ decorator Global() on field;
 decorator AllowDash() on field;
 decorator Conflicts(other_flags: const u8[:]) on field;
 decorator Requires(other_flags: const u8[:]) on field;
+decorator Deprecated(reason: const u8[:]) on field;
 decorator Positional(label: const u8[:], summary: const u8[:]) on field;
 decorator Variadic() on field;

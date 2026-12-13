@@ -10,6 +10,7 @@ fn infer_flag_kind(v: i32) -> i64 { let _ = v; return KIND_INTEGER; }
 fn infer_flag_kind(v: f64) -> i64 { let _ = v; return KIND_FLOAT; }
 fn infer_flag_kind(v: const i64[>..]&) -> i64 { let _ = v; return KIND_INTEGER; }
 fn infer_flag_kind(v: const (u8[..63])[>..]&) -> i64 { let _ = v; return KIND_TEXT; }
+fn infer_flag_kind(v: const (u8[..255])[>..]&) -> i64 { let _ = v; return KIND_TEXT; }
 fn infer_flag_kind(v: const u8[>..]&) -> i64 { let _ = v; return KIND_TEXT; }
 fn infer_flag_kind<Buf>(v: const Buf&) -> i64 { let _ = v; return KIND_TEXT; }
 
@@ -35,6 +36,10 @@ fn format_default_val(v: const i64[>..]&, out: u8[>..]&) -> bool {
     return false;
 }
 fn format_default_val(v: const (u8[..63])[>..]&, out: u8[>..]&) -> bool {
+    let _ = v; let _ = out;
+    return false;
+}
+fn format_default_val(v: const (u8[..255])[>..]&, out: u8[>..]&) -> bool {
     let _ = v; let _ = out;
     return false;
 }
@@ -138,6 +143,23 @@ fn bind_field(dst: (u8[..63])[>..]&, raw: const u8[:], count: i64, is_count: boo
     return true;
 }
 
+fn bind_field(dst: (u8[..255])[>..]&, raw: const u8[:], count: i64, is_count: bool,
+              label: const u8[:], sensitive: bool, err: u8[>..]&) -> bool {
+    let _ = count; let _ = is_count;
+    if raw.len > 255 {
+        if sensitive {
+            format(err, "value for ", label, " (", REDACTED_MARKER, ") exceeds maximum length 255");
+        } else {
+            format(err, "value for ", label, " exceeds maximum length 255");
+        }
+        return false;
+    }
+    var item: u8[..255] = "";
+    item.append(raw);
+    dst.push(item);
+    return true;
+}
+
 fn bind_field(dst: u8[>..]&, raw: const u8[:], count: i64, is_count: bool,
               label: const u8[:], sensitive: bool, err: u8[>..]&) -> bool {
     let _ = count; let _ = is_count; let _ = label; let _ = sensitive; let _ = err;
@@ -148,10 +170,12 @@ fn bind_field(dst: u8[>..]&, raw: const u8[:], count: i64, is_count: bool,
 
 fn is_list_field(v: const i64[>..]&) -> bool { let _ = v; return true; }
 fn is_list_field(v: const (u8[..63])[>..]&) -> bool { let _ = v; return true; }
+fn is_list_field(v: const (u8[..255])[>..]&) -> bool { let _ = v; return true; }
 fn is_list_field<Other>(v: const Other&) -> bool { let _ = v; return false; }
 
 fn clear_list_field(v: i64[>..]&) { v.clear(); }
 fn clear_list_field(v: (u8[..63])[>..]&) { v.clear(); }
+fn clear_list_field(v: (u8[..255])[>..]&) { v.clear(); }
 fn clear_list_field<Other>(v: Other&) { let _ = v; }
 
 fn bind_field<Buf>(dst: Buf&, raw: const u8[:], count: i64, is_count: bool,
@@ -298,6 +322,11 @@ fn register_fields_of<T>(app: AppSpec&, cmd_idx: i64, force_global: bool = false
                 const if RQN == N { requires_str = RQM.other_flags; }
             }
 
+            var dep_str: const u8[:] = "";
+            const for <DPN, DPA, DPM> in decorated<Deprecated, T> {
+                const if DPN == N { dep_str = DPM.reason; }
+            }
+
             var kind = infer_flag_kind(sample.A);
             if is_cnt { kind = KIND_SWITCH; }
             else if choices_str.len > 0 { kind = KIND_CHOICE; }
@@ -322,6 +351,7 @@ fn register_fields_of<T>(app: AppSpec&, cmd_idx: i64, force_global: bool = false
             fs.choices = clip_str(choices_str, 255);
             fs.conflicts_with = clip_str(conflicts_str, 127);
             fs.requires_flag = clip_str(requires_str, 127);
+            fs.deprecated_reason = clip_str(dep_str, 127);
 
             if !is_req && has_def && !is_cnt {
                 fs.default_value = clip_str(def_buf[..], 255);
@@ -599,6 +629,21 @@ fn handle_builtin_or_error(app: const AppSpec&, ctx: Context&, inv: const Invoca
     return -1; // caller should execute command handler
 }
 
+// Emit non-fatal deprecation warnings to stderr for any explicitly supplied @Deprecated flag.
+fn warn_deprecated_flags(app: const AppSpec&, ctx: Context&, inv: const Invocation&) {
+    if ctx.quiet || inv.action != ACTION_EXECUTE { return; }
+    for i in app.flags.len {
+        let f = app.flags[i];
+        if f.deprecated_reason.len == 0 || !flag_visible(app, inv.command, f) { continue; }
+        if i < inv.resolved.len && inv.resolved[i].present {
+            if ctx.color_err { ctx_write_err(ctx, "\x1b[1;33mwarning:\x1b[0m "); }
+            else { ctx_write_err(ctx, "warning: "); }
+            ctx_write_err(ctx, str("option '--", f.name[..], "' is deprecated: ", f.deprecated_reason[..], "\n"));
+            ctx_flush(ctx);
+        }
+    }
+}
+
 // High-level one-shot helper for single-command struct CLI (zero boilerplate, test-isolated).
 fn run_single<T, Handler, Word>(name: const u8[:], version: const u8[:], summary: const u8[:],
                                 ctx: Context&, argv: const Word[:], config: const ConfigEntry[:]) -> i32 {
@@ -612,6 +657,7 @@ fn run_single<T, Handler, Word>(name: const u8[:], version: const u8[:], summary
     }
     let builtin_rc = handle_builtin_or_error(app, ctx, inv, ok);
     if builtin_rc >= 0 { return builtin_rc; }
+    warn_deprecated_flags(app, ctx, inv);
 
     var args = T { .. };
     if !bind_struct(app, inv, args) {
@@ -631,6 +677,7 @@ fn run_app<Dispatcher, Word>(app: const AppSpec&, ctx: Context&, argv: const Wor
     }
     let builtin_rc = handle_builtin_or_error(app, ctx, inv, ok);
     if builtin_rc >= 0 { return builtin_rc; }
+    warn_deprecated_flags(app, ctx, inv);
     if ctx_cancelled(ctx) { return EXIT_CANCELED; }
     return Dispatcher(app, ctx, inv);
 }
