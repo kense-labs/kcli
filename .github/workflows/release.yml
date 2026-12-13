@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.0.0)
+        type: string
+        default: v1.0.0
+      publish:
+        description: Create and publish GitHub Release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-kcli
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run unit tests and 100% LLVM coverage E2E
+        run: |
+          export PATH="/Users/roylin/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          k test
+          python3 tests/e2e_verify.py
+      - name: Run TLA+ TLC and CBMC formal verification
+        run: |
+          export PATH="/Users/roylin/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          python3 verification/verify.py
+
+  build:
+    needs: [verify]
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos-arm64
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+          - os: ubuntu-22.04
+            platform: linux-x64
+          - os: windows-2022
+            platform: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build, run 39/39 native E2E, and package release bundle
+        run: |
+          export PATH="/Users/roylin/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          bash .github/release.sh
+
+  publish:
+    needs: [verify, build]
+    if: github.ref_type == 'tag' || inputs.publish == true || inputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Generate checksums and publish GitHub Release
+        run: |
+          set -euo pipefail
+          export PATH="/Users/roylin/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          cd dist
+          for f in \
+            "kcli-${TAG}-macos-arm64.tar.gz" \
+            "kcli-${TAG}-linux-arm64.tar.gz" \
+            "kcli-${TAG}-linux-x64.tar.gz" \
+            "kcli-${TAG}-windows-x64.zip"; do
+            test -s "$f"
+          done
+          shasum -a 256 \
+            "kcli-${TAG}-macos-arm64.tar.gz" \
+            "kcli-${TAG}-linux-arm64.tar.gz" \
+            "kcli-${TAG}-linux-x64.tar.gz" \
+            "kcli-${TAG}-windows-x64.zip" > SHA256SUMS
+          cat SHA256SUMS
+          if gh release view "$TAG" --repo kense-labs/kcli >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo kense-labs/kcli --clobber \
+              "kcli-${TAG}-macos-arm64.tar.gz" \
+              "kcli-${TAG}-linux-arm64.tar.gz" \
+              "kcli-${TAG}-linux-x64.tar.gz" \
+              "kcli-${TAG}-windows-x64.zip" \
+              SHA256SUMS
+          else
+            gh release create "$TAG" --repo kense-labs/kcli --verify-tag --draft \
+              --title "kcli ${TAG}" \
+              --notes-file ../CHANGELOG.md \
+              "kcli-${TAG}-macos-arm64.tar.gz" \
+              "kcli-${TAG}-linux-arm64.tar.gz" \
+              "kcli-${TAG}-linux-x64.tar.gz" \
+              "kcli-${TAG}-windows-x64.zip" \
+              SHA256SUMS
+            gh release edit "$TAG" --repo kense-labs/kcli --draft=false
+          fi

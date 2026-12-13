@@ -1,5 +1,7 @@
 build/
+dist/
 .bmc/
+.release-stage-*
 *.o
 *.c
 *.out
