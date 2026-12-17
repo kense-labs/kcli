@@ -3,7 +3,7 @@ set -euo pipefail
 
 PLATFORM="${PLATFORM:?PLATFORM must be set (macos-arm64|linux-arm64|linux-x64|windows-x64)}"
 TAG="${TAG:-v1.0.0}"
-K_BIN="${K:-/Users/roylin/.local/bin/k}"
+K_BIN="${K:-k}"
 ORB_BIN="${ORB:-/usr/local/bin/orb}"
 WIN_HOST="${WIN_HOST:-4090}"
 
