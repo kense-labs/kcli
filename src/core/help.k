@@ -41,7 +41,7 @@ fn help_dim(out: u8[>..]&, color: bool, text: const u8[:]) {
 fn append_wrapped_desc(out: u8[>..]&, text: const u8[:], indent: i64, max_cols: i64) {
     let width = if max_cols > indent + 16 { max_cols - indent } else { 40 };
     var col: i64 = 0;
-    var i: i64 = 0;
+    var i:   i64 = 0;
     while i < text.len {
         while i < text.len && text[i] == ' ' { i += 1; }
         if i >= text.len { break; }

@@ -47,7 +47,7 @@ fn resolve_and_check(app: const AppSpec&, ctx: const Context&, config: const Con
         }
 
         // Check CLI occurrences (for @Count switches, true/1 increments and false/0 resets to 0).
-        var cli_seen: i64 = 0;
+        var cli_seen:      i64 = 0;
         var cli_eff_count: i64 = 0;
         var cli_last = Span { .. };
         for v in inv.values {

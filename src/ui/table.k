@@ -39,10 +39,10 @@ fn utf8_display_width(s: const u8[:]) -> i64 {
 }
 
 root struct Table {
-    ncols:   i64         = 0,
-    headers: Span[>..]   = [],
-    cells:   Span[>..]   = [],
-    pool:    u8[>..]     = [],
+    ncols:   i64       = 0,
+    headers: Span[>..] = [],
+    cells:   Span[>..] = [],
+    pool:    u8[>..]   = [],
 }
 
 fn table_init(t: Table&, headers: const (const u8[:])[:]) {
@@ -111,4 +111,19 @@ fn table_render(t: const Table&, ctx: Context&) {
     }
 
     ctx_write_out(ctx, out[..]);
+}
+
+// Fluent UFCS builder methods on Table.
+fn with_headers(t: Table&, headers: const (const u8[:])[:]) -> Table& {
+    table_init(t, headers);
+    return t;
+}
+
+fn add_row(t: Table&, row: const (const u8[:])[:]) -> Table& {
+    table_add_row(t, row);
+    return t;
+}
+
+fn render_to(t: const Table&, ctx: Context&) {
+    table_render(t, ctx);
 }

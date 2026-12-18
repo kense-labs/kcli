@@ -66,7 +66,7 @@ struct CommandSpec {
 }
 
 struct FlagSpec {
-    command:          i64       = 0,
+    command:           i64       = 0,
     name:              u8[..63]  = "",
     alias:             u8[..63]  = "",
     short:             u8        = 0,
@@ -80,12 +80,12 @@ struct FlagSpec {
     implicit_value:    u8[..63]  = "",
     arity:             i64       = 1,
     has_default:       bool      = false,
-    repeatable:       bool      = false,
-    is_count:         bool      = false,
-    required:         bool      = false,
-    inherit:          bool      = false,
-    sensitive:        bool      = false,
-    allow_dash_value: bool      = false,
+    repeatable:        bool      = false,
+    is_count:          bool      = false,
+    required:          bool      = false,
+    inherit:           bool      = false,
+    sensitive:         bool      = false,
+    allow_dash_value:  bool      = false,
     conflicts_with:    u8[..127] = "",
     requires_flag:     u8[..127] = "",
     deprecated_reason: u8[..127] = "",
@@ -124,16 +124,16 @@ struct ResolvedFlag {
 }
 
 root struct Invocation {
-    command:     i64                    = 0,
-    action:      i64                    = ACTION_EXECUTE,
-    pending:     i64                    = -1,
-    literal:     bool                   = false,
-    code:        u8[..31]               = "",
-    error:       u8[>..]                = [],
-    pool:        u8[>..]                = [],
-    values:      ParsedOccurrence[>..]  = [],
-    positionals: Span[>..]              = [],
-    resolved:    ResolvedFlag[>..]      = [],
+    command:     i64                   = 0,
+    action:      i64                   = ACTION_EXECUTE,
+    pending:     i64                   = -1,
+    literal:     bool                  = false,
+    code:        u8[..31]              = "",
+    error:       u8[>..]               = [],
+    pool:        u8[>..]               = [],
+    values:      ParsedOccurrence[>..] = [],
+    positionals: Span[>..]             = [],
+    resolved:    ResolvedFlag[>..]     = [],
 }
 
 fn is_ascii_letter(b: u8) -> bool {

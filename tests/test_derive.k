@@ -167,8 +167,8 @@ fn test_derive_multi_command_and_root_struct() {
     app.commands[0].require_subcommand = true;
     kcli::register_fields_of<GlobalOpts>(app, 0, true);
     let cmd_start = kcli::register_command<ServeArgs>(app, "s");
-    let cmd_stop  = kcli::register_command<StopArgs>(app);
-    let cmd_note  = kcli::register_command<NoteArgs>(app);
+    let cmd_stop = kcli::register_command<StopArgs>(app);
+    let cmd_note = kcli::register_command<NoteArgs>(app);
 
     var ctx = kcli::Context { .. };
     kcli::ctx_init_memory(ctx, false, 80);

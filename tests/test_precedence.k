@@ -52,8 +52,8 @@ fn test_four_layer_precedence_and_sources() {
     cfg[1].key = "token";       cfg[1].val = "cfg-secret-999";
 
     var inv = kcli::Invocation { .. };
-    let empty_argv: (const u8[:])[0] = [];
-    let empty_cfg: kcli::ConfigEntry[0] = [];
+    let empty_argv: (const u8[:])[0]     = [];
+    let empty_cfg:  kcli::ConfigEntry[0] = [];
 
     // 1. Default only (supply token via CLI so required passes)
     let a_tok: (const u8[:])[2] = ["--token", "cli-secret-111"];
@@ -104,8 +104,8 @@ fn test_constraints_and_layer_errors() {
     var ctx = kcli::Context { .. };
     kcli::ctx_init_memory(ctx, false, 80);
     var inv = kcli::Invocation { .. };
-    let empty_cfg: kcli::ConfigEntry[0] = [];
-    let empty_argv: (const u8[:])[0] = [];
+    let empty_cfg:  kcli::ConfigEntry[0] = [];
+    let empty_argv: (const u8[:])[0]     = [];
 
     // Missing required option
     assert(kcli::parse_argv(app, empty_argv[..], inv));

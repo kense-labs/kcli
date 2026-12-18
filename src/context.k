@@ -4,9 +4,9 @@ namespace kcli;
 import std;
 import os;
 
-const EXIT_OK: i32       = 0;
-const EXIT_ERR: i32      = 1;
-const EXIT_USAGE: i32    = 2;
+const EXIT_OK:       i32 = 0;
+const EXIT_ERR:      i32 = 1;
+const EXIT_USAGE:    i32 = 2;
 const EXIT_CANCELED: i32 = 130;
 
 struct EnvSpan {
@@ -15,23 +15,23 @@ struct EnvSpan {
 }
 
 root struct Context {
-    use_os:         bool          = true,
-    stdout_tty:     bool          = false,
-    stderr_tty:     bool          = false,
-    stdin_tty:      bool          = false,
-    cols:           i64           = 80,
-    color_out:      bool          = false,
-    color_err:      bool          = false,
-    json_mode:      bool          = false,
-    verbosity:      i64           = 0,
-    quiet:          bool          = false,
-    mock_canceled:  bool          = false,
-    mock_env:       EnvSpan[>..]  = [],
-    mock_env_pool:  u8[>..]       = [],
-    mock_stdin:     u8[>..]       = [],
-    mock_stdin_pos: i64           = 0,
-    out_buf:        u8[>..]       = [],
-    err_buf:        u8[>..]       = [],
+    use_os:         bool         = true,
+    stdout_tty:     bool         = false,
+    stderr_tty:     bool         = false,
+    stdin_tty:      bool         = false,
+    cols:           i64          = 80,
+    color_out:      bool         = false,
+    color_err:      bool         = false,
+    json_mode:      bool         = false,
+    verbosity:      i64          = 0,
+    quiet:          bool         = false,
+    mock_canceled:  bool         = false,
+    mock_env:       EnvSpan[>..] = [],
+    mock_env_pool:  u8[>..]      = [],
+    mock_stdin:     u8[>..]      = [],
+    mock_stdin_pos: i64          = 0,
+    out_buf:        u8[>..]      = [],
+    err_buf:        u8[>..]      = [],
 }
 
 fn clip_str(s: const u8[:], max_len: i64) -> const u8[:] {
@@ -173,4 +173,52 @@ fn ctx_read_line(ctx: Context&, out: u8[>..]&, noecho: bool = false) -> bool {
 fn ctx_cancelled(ctx: const Context&) -> bool {
     if ctx.use_os { return is_cancelled(); }
     return ctx.mock_canceled;
+}
+
+// Fluent UFCS builder & I/O methods on Context.
+fn init_stdio(ctx: Context&) -> Context& {
+    ctx_init_stdio(ctx);
+    return ctx;
+}
+
+fn init_memory(ctx: Context&, tty: bool = false, cols: i64 = 80) -> Context& {
+    ctx_init_memory(ctx, tty, cols);
+    return ctx;
+}
+
+fn with_env(ctx: Context&, key: const u8[:], val: const u8[:]) -> Context& {
+    ctx_set_env(ctx, key, val);
+    return ctx;
+}
+
+fn with_stdin(ctx: Context&, data: const u8[:]) -> Context& {
+    ctx_set_stdin(ctx, data);
+    return ctx;
+}
+
+fn write_out(ctx: Context&, s: const u8[:]) -> Context& {
+    ctx_write_out(ctx, s);
+    return ctx;
+}
+
+fn write_err(ctx: Context&, s: const u8[:]) -> Context& {
+    ctx_write_err(ctx, s);
+    return ctx;
+}
+
+fn flush(ctx: Context&) -> Context& {
+    ctx_flush(ctx);
+    return ctx;
+}
+
+fn get_env(ctx: const Context&, name: const u8[:], out: u8[>..]&) -> bool {
+    return ctx_get_env(ctx, name, out);
+}
+
+fn read_line_into(ctx: Context&, out: u8[>..]&, noecho: bool = false) -> bool {
+    return ctx_read_line(ctx, out, noecho);
+}
+
+fn cancelled(ctx: const Context&) -> bool {
+    return ctx_cancelled(ctx);
 }

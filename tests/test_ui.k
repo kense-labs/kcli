@@ -34,6 +34,17 @@ fn test_style_and_utf8_table() {
     kcli::ctx_init_memory(tty_ctx, true, 80);
     kcli::table_render(t, tty_ctx);
     assert(find(tty_ctx.out_buf[..], "\x1b[1mName\x1b[0m") >= 0);
+
+    // Fluent Table + Context builder API
+    var fctx = kcli::Context { .. };
+    let _ = fctx.init_memory(false, 80).with_env("APP_ENV", "prod").with_stdin("line1\n");
+    var env_val: u8[>..] = [];
+    assert(fctx.get_env("APP_ENV", env_val) && env_val[..] == "prod" && !fctx.cancelled());
+    var line_val: u8[>..] = [];
+    assert(fctx.read_line_into(line_val) && line_val[..] == "line1");
+    var ftbl = kcli::Table { .. };
+    ftbl.with_headers(hdrs[..]).add_row(r1[..]).add_row(r2[..]).render_to(fctx);
+    assert(find(fctx.out_buf[..], "api   ready\n") >= 0);
 }
 
 fn test_progress_bar_tty_vs_pipe() {

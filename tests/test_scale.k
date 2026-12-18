@@ -123,7 +123,7 @@ fn test_scale_50_commands_120_flags_latency() {
     var ctx = kcli::Context { .. };
     kcli::ctx_init_memory(ctx, false, 80);
     let empty_cfg: kcli::ConfigEntry[0] = [];
-    let argv: (const u8[:])[6] = ["--global-4", "yes", "group-9", "action-4", "--opt-1", "42"];
+    let argv:      (const u8[:])[6]     = ["--global-4", "yes", "group-9", "action-4", "--opt-1", "42"];
     assert(kcli::parse_argv(app, argv[..], inv));
     assert(kcli::resolve_and_check(app, ctx, empty_cfg[..], inv));
     let elapsed_ms = (clock_ns() - t0) / 1000000;

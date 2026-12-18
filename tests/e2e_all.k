@@ -378,8 +378,8 @@ fn test_all_schema_parse_merge_branches() {
     // Invalid schema handled via run_app returns EXIT_ERR
     var ctx = kcli::Context { .. };
     kcli::ctx_init_memory(ctx, false, 80);
-    let empty_argv: (const u8[:])[0] = [];
-    let empty_cfg: kcli::ConfigEntry[0] = [];
+    let empty_argv: (const u8[:])[0]     = [];
+    let empty_cfg:  kcli::ConfigEntry[0] = [];
     let rc_schema = kcli::run_app(bad, ctx, empty_argv[..], empty_cfg[..]) { s, c, i =>
         let _ = s; let _ = c; let _ = i; kcli::EXIT_OK
     };
@@ -419,8 +419,8 @@ fn test_all_derive_help_completion_branches() {
     app.commands[0].require_subcommand = true;
     kcli::register_fields_of<E2eGlobal>(app, 0, true);
     let c_start = kcli::register_command<E2eServe>(app, "s", "  kapp server start -p 9000", 0, false);
-    let c_stop  = kcli::register_command<E2eStop>(app);
-    let c_note  = kcli::register_command<E2eNote>(app, "", "", 0, true); // hidden
+    let c_stop = kcli::register_command<E2eStop>(app);
+    let c_note = kcli::register_command<E2eNote>(app, "", "", 0, true); // hidden
     // Also exercise ensure_command_path on existing path and root path
     let _ = kcli::ensure_command_path(app, "", "Full derive E2E app", "", "  kapp --help", 0, false);
     let _ = kcli::ensure_command_path(app, "server start", "Start API server", "s", "  kapp server start -p 9000", 0, false);
@@ -632,8 +632,8 @@ fn test_all_derive_help_completion_branches() {
     } == kcli::EXIT_OK);
 
     let long70 = "0123456789012345678901234567890123456789012345678901234567890123456789";
-    var fb_err: u8[>..] = [];
-    var ilist: i64[>..] = [];
+    var fb_err: u8[>..]  = [];
+    var ilist:  i64[>..] = [];
     assert(!kcli::bind_field(ilist, "bad", 1, false, "--num", false, fb_err));
     var slist: (u8[..63])[>..] = [];
     assert(!kcli::bind_field(slist, long70, 1, false, "--lbl", true, fb_err) && find(fb_err[..], "<redacted>") >= 0);
@@ -751,9 +751,9 @@ fn test_all_derive_help_completion_branches() {
     kcli::app_init(ext, "extctl", "1.0.0", "Extended CLI features");
     let c_sub = kcli::ensure_command_path(ext, "dev:ps", "Colon command");
     let f_sock = kcli::app_add_flag(ext, kcli::FlagSpec { command: c_sub, name: "sock", alias: "socket", kind: kcli::KIND_TEXT, .. });
-    let f_ag   = kcli::app_add_flag(ext, kcli::FlagSpec { command: c_sub, name: "ssh-agent", kind: kcli::KIND_TEXT, implicit_value: "auto", .. });
-    let f_ro   = kcli::app_add_flag(ext, kcli::FlagSpec { command: c_sub, name: "ro", kind: kcli::KIND_TEXT, arity: 2, repeatable: true, .. });
-    let f_one  = kcli::app_add_flag(ext, kcli::FlagSpec { command: c_sub, name: "pair", kind: kcli::KIND_TEXT, arity: 2, repeatable: false, .. });
+    let f_ag = kcli::app_add_flag(ext, kcli::FlagSpec { command: c_sub, name: "ssh-agent", kind: kcli::KIND_TEXT, implicit_value: "auto", .. });
+    let f_ro = kcli::app_add_flag(ext, kcli::FlagSpec { command: c_sub, name: "ro", kind: kcli::KIND_TEXT, arity: 2, repeatable: true, .. });
+    let f_one = kcli::app_add_flag(ext, kcli::FlagSpec { command: c_sub, name: "pair", kind: kcli::KIND_TEXT, arity: 2, repeatable: false, .. });
 
     var einv = kcli::Invocation { .. };
     let ea1: (const u8[:])[8] = ["dev:ps", "--socket", "/tmp/a.sock", "--ro", "/g1", "/h1", "--ssh-agent", "--"];

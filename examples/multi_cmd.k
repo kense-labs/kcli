@@ -69,8 +69,8 @@ fn main() {
     kcli::app_init(app, "kcli-demo", "1.0.0", "Pure-K declarative multi-command CLI demo");
     app.commands[0].require_subcommand = true;
     kcli::register_fields_of<GlobalFlags>(app, 0, true);
-    let cmd_start  = kcli::register_command<StartArgs>(app, "s", "  kcli-demo server start -p 9090 --mode prod");
-    let cmd_exec   = kcli::register_command<ExecArgs>(app, "", "", 1, false);
+    let cmd_start = kcli::register_command<StartArgs>(app, "s", "  kcli-demo server start -p 9090 --mode prod");
+    let cmd_exec = kcli::register_command<ExecArgs>(app, "", "", 1, false);
     let cmd_status = kcli::register_command<StatusArgs>(app);
 
     var ctx = kcli::Context { .. };
